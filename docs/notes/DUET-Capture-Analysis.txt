@@ -1,0 +1,56 @@
+DUET logic-capture analysis (first real signal measurements)
+============================================================
+2026-11-12. Source: 9thcivic forum .logicdata ("24 MHz, 120 M Samples"), exported by the user to
+LogicData-Export.csv (Saleae transition export). 8 channels, 24 MHz, ~2.63 s, ~91.7k transitions.
+PROVENANCE: this is a THIRD-PARTY forum capture, not ours. The author's own description:
+"taken from a HEAD UNIT not connected to the car. Signal on channel 0 is coming from the head
+unit when I enable it and seems like a HANDSHAKE." So:
+  * ch0 is a HU-side HANDSHAKE signal, NOT the song-info / now-playing payload. Our earlier read
+    of ch0 as "the data line" was wrong -- it is a handshake. The SIGNAL-CHARACTER analysis
+    (PWM, ~350 kbit/s, framed) still holds, but its ROLE is handshake/init.
+  * Still unknown: probe-to-wire mapping and which bus (DUET vs GA-Net) ch0 is on.
+(.logicdata opens only in Saleae Logic 1; Logic 2 dropped that format and uses .sal.)
+
+ACTIVE LINES (supports the "more than one bus" hypothesis)
+----------------------------------------------------------
+  ch0: 91,304 transitions  -> HU-side HANDSHAKE signal (per the capture author), analyzed below
+  ch1:    364 transitions  -> periodic SHORT bursts (~36-73 us) spaced ~60 ms, in pairs with
+                              ~0.6-1.1 s gaps. Looks like a separate control/status/heartbeat line.
+  ch2:     22 transitions  -> sparse ~single blips grouped ~9 ms apart, big gaps. Enable/sync strobe?
+  ch3-ch7: idle (steady high), unused.
+So there are at least TWO independent signal lines (ch0 data + ch1 periodic) plus a sparse strobe
+(ch2) -- consistent with DUET (data) and GA-NET (control) being SEPARATE wires, as hypothesized.
+(Caveat: some of ch1/ch2 activity could be crosstalk from ch0; not ruled out.)
+
+ch0 = PWM-encoded serial (the DUET data line)
+---------------------------------------------
+After filtering edge ringing (40-200 ns glitches -- heavy; single-ended probe of a noisy/opencoll
+or differential line), the clean structure of one burst is unambiguous:
+  Each BIT CELL = a HIGH pulse followed by a LOW gap, total period ~2.7-3.0 us (~330-370 kbit/s).
+  The HIGH-pulse WIDTH carries the data (varies ~0.4 us to ~1.2 us); the LOW is ~1.9-2.3 us.
+  FIELDS/bytes are separated by long LOW gaps of ~15, ~20, ~30 us.
+  Example cleaned burst (level:width_us):
+    1:0.29 0:2.33 1:0.42 0:2.29 1:0.42 0:2.25 1:0.54 0:2.12 1:0.54 0:2.33 1:0.42 0:30.17
+    1:0.50 0:2.29 1:0.67 0:2.12 1:0.71 ... 0:20.33 1:0.54 0:2.37 1:0.83 0:2.00 1:1.00 ... 0:15.13 ...
+This is PULSE-WIDTH bit coding (a fixed-period cell whose high/low split encodes the bit) -- the
+same family as IEBus, but ~20x FASTER than standard IEBus (~17 kbit/s). So this DUET data line is
+NOT standard GA-NET/IEBus; it is its own ~350 kbit/s PWM link. That matches the user's point that
+DUET (a Honda signal name in the iMID pinout) and GA-NET are different things.
+
+STILL TO DO (this is the start of a real decode, not a finished one)
+-------------------------------------------------------------------
+1. Pin the exact bit encoding: is it short-HIGH vs long-HIGH = 0/1 (2-level), or does the HIGH
+   width / edge position carry more? The measured HIGH widths look closer to continuous than
+   cleanly bimodal in this short slice -- needs a cleaner/longer look. Best done visually in
+   Saleae Logic 1 (the only app that opens .logicdata): zoom one field, read the HIGH widths and
+   the cell period. Or I can push the bit-level decode further from the CSV.
+2. Framing: use the ~15-30 us LOW gaps as field/byte boundaries; find the per-byte bit count and
+   bit order; look for a start/sync bit and parity.
+3. Semantics: re-capture with KNOWN content on the radio (e.g., set a specific station/track name)
+   so decoded bytes can be matched to characters. The current capture's content is unknown.
+4. Resolve the channel map: which physical wire (from the iMID pinout: DUET, GA-NET, etc.) is ch0
+   vs ch1 vs ch2. Needed to know which line the bridge must drive.
+5. Decide roles: is ch1 (periodic ~60 ms) the GA-NET/control line? Decode it too.
+
+Prior art to apply: IEBus/AVC-LAN Wireshark dissectors (adjacent PWM-bus decoders) and the general
+method, but expect this to be a Honda-specific ~350 kbit/s PWM format, decoded from scratch.

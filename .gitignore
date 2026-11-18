@@ -1,0 +1,43 @@
+# ---------------------------------------------------------------------------
+# NO FIRMWARE BYTES IN THIS REPOSITORY. EVER.
+# This repo ships knowledge (addresses, formats, tools) - never Honda's or
+# Mitsubishi's code, and never a flashable image. See LEGAL.md.
+# This file is a safety net, not the mechanism: the binaries live in a
+# different directory entirely so they cannot be added by accident.
+# ---------------------------------------------------------------------------
+*.mef
+*.bin
+*.exe
+*.dll
+*.img
+*.hv
+*.nb0
+*.clp
+*.nls
+*.logicdata
+
+# Ghidra
+*.gpr
+*.rep/
+GhidraProjects/
+*.lock
+*.lock~
+
+# extracted firmware trees
+MEF_extracted/
+NK_extracted/
+MEF_sections/
+extract-wince-rom/
+
+# bulk machine-generated dumps - regenerate with tools/, see docs/09-workbench.md
+*-RTTI-classes.json
+*-Source-Strings.txt
+*-Metadata-Trace.txt
+*-Caller-Trace.txt
+
+# local
+.DS_Store
+__pycache__/
+*.pyc
+pylibs/
+scratch/

@@ -1,0 +1,41 @@
+connector,pin,signal,wire,direction,role
+iMID-32P-ConnA,A2,SH_CAMERA,GRY,-,shield for A3/A18/A19/A20/A21
+iMID-32P-ConnA,A3,CAMERA_V_GND,WHT,-,camera video ground
+iMID-32P-ConnA,A4,CAMERA_BIT0,GRN,out,rear-cam view-mode select
+iMID-32P-ConnA,A5,CAMERA_BIT1,BLU,out,rear-cam view-mode select
+iMID-32P-ConnA,A6,AUDIO_REMOTE_SW,PNK,in,steering/MID switch input
+iMID-32P-ConnA,A7,TFT_INFO,PUR,in,steering/MID switch input
+iMID-32P-ConnA,A8,GA_AUDIO_R+,GRN,out,analog audio out (iMID->amp)
+iMID-32P-ConnA,A9,GA_AUDIO_L+,RED,out,analog audio out (iMID->amp)
+iMID-32P-ConnA,A10,GND,BRN,-,ground
+iMID-32P-ConnA,A11,GA_BUS-,PNK,bidir,GA-Net IEBus differential bus
+iMID-32P-ConnA,A12,SH_GA_BUS,GRY,-,shield for A11/A27
+iMID-32P-ConnA,A13,DUET_RX,RED,bidir,DUET data (audio-unit<->iMID) - capture target
+iMID-32P-ConnA,A14,BACK_LT,BRN,in,reverse-gear detect
+iMID-32P-ConnA,A15,B_CAN-L,BLU,bidir,body CAN
+iMID-32P-ConnA,A16,+B_BACK_UP,RED,in,constant 12V
+iMID-32P-ConnA,A18,CAMERA_GND,GRN,-,camera video ground
+iMID-32P-ConnA,A19,CAMERA_V,RED,in,composite video IN
+iMID-32P-ConnA,A20,CAMERA_VCC,YEL,out,camera power supply (~8V)
+iMID-32P-ConnA,A21,CAMERA_ADPT,BLK,in,camera connection-detect/ready
+iMID-32P-ConnA,A23,REMOTE_SW_GND,BRN,-,switch ground
+iMID-32P-ConnA,A24,GA_AUDIO_R-,BLK,out,analog audio out (iMID->amp)
+iMID-32P-ConnA,A25,GA_AUDIO_L-,WHT,out,analog audio out (iMID->amp)
+iMID-32P-ConnA,A26,SH_GA_AUDIO,GRY,-,shield for A8/A9/A24/A25
+iMID-32P-ConnA,A27,GA_BUS+,BLU,bidir,GA-Net IEBus differential bus
+iMID-32P-ConnA,A29,DUET_TX,GRN,bidir,DUET data (audio-unit<->iMID)
+iMID-32P-ConnA,A30,DUET_CONT,LT GRN,-,DUET control/wake-enable (tie to ACC to enable)
+iMID-32P-ConnA,A31,B_CAN-H,PNK,bidir,body CAN
+iMID-32P-ConnA,A32,GA_SYS_ON,PNK,-,MID wake (driven ~10V internally; ground to wake)
+AudioUnit-20P-ConnB,B3,B_CAN-L,BLU,bidir,body CAN <-> iMID A15
+AudioUnit-20P-ConnB,B4,DUET_RX,RED,bidir,DUET data <-> iMID A13
+AudioUnit-20P-ConnB,B5,DUET_TX,GRN,bidir,DUET data <-> iMID A29
+AudioUnit-20P-ConnB,B13,B_CAN-H,PNK,bidir,body CAN <-> iMID A31
+AudioUnit-20P-ConnB,B14,DUET_CONT,LT GRN,-,DUET control/wake <-> iMID A30
+AudioUnit-20P-ConnB,B15,SH_DUET,GRY,-,shield for B4/B5 (use as capture ground ref)
+AudioUnit-ConnA-power,A1,GND,-,-,ground
+AudioUnit-ConnA-power,A3,+B_AUDIO,-,in,constant 12V
+AudioUnit-ConnA-power,A24,ACC,-,in,switched 12V (wake)
+AudioUnit-ConnA-power,A12,SCTY_RADIO_SW,-,in,anti-theft/security interlock (from MICU)
+AudioUnit-ConnA-power,A13,K_LINE,-,bidir,ISO9141/KWP2000 diagnostic serial (HDS)
+AudioUnit-ConnA-power,A21,SWD+B,-,out,amp remote-enable output

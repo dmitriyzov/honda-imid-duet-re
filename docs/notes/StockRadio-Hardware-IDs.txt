@@ -1,0 +1,105 @@
+Stock screenless radio (39100-T0A-A213-M1, 7-speaker) — board teardown / chip IDs
+=================================================================================
+2026-11-12. User opened the ORIGINAL radio that came with the 2014 CR-V — the one
+that already talks to the installed 2012-14 (video-capable) iMID over DUET/GA-NET.
+This is the DUET "reference implementation" we wanted to dump. Photos:
+~/Downloads/IMG_9670.JPG .. IMG_9677.JPG.
+
+BOARDS
+------
+  Main board:        YEAP9C69Aq
+  Preamp daughter:   YEAPT9C70a-1  (op-amps BB OPA2134UA, JRC E008G 2114, ST 072x
+                     = audio preamp/LPF stage; not relevant to DUET)
+
+TWO-PROCESSOR ARCHITECTURE (mirrors the CarPlay unit: host SoC + V850 syscon)
+----------------------------------------------------------------------------
+1) Panasonic MN103SH40QUB  = MAIN HOST CPU.
+   MN103S = Panasonic (now Nuvoton) 32-bit automotive MCU/DSP family. Runs the radio
+   proper: tuner, CD, USB/aux, audio DSP, HMI. NOT the DUET driver.
+
+2) NEC/Renesas D70F3368GJ(A) = V850ES/SJ3  <-- DUMP TARGET (DUET/GA-NET controller).
+   - uPD70F3368: 1 MB on-chip FLASH, 60 KB RAM, 144-pin LQFP. "D70F" = flash (dumpable
+     in principle, unlike mask ROM). Source: Renesas/DigiKey part pages.
+   - V850ES/SJ3 family has a hardware IEBus controller. GA-NET = Honda IEBus, so this
+     chip almost certainly drives GA-NET (IEBus block) AND DUET (faster ~350 kbit PWM
+     link via UART/CSI or bit-bang). => the DUET framing code lives in THIS chip's flash.
+   - This is the exact analog of the V850 "Syscon" sub-CPU in the CarPlay HU.
+
+OTHER CHIPS (ruled out for DUET — functional map only)
+------------------------------------------------------
+3) Panasonic AN18107 (marked "A14P40H4"), near the host + the CF34/CF35 ceramic
+   filters and RF coils = AM/FM TUNER / IF demodulator IC. Ceramic filters = IF
+   bandpass -> radio receiver section. Not comms.
+4) FX0218097, under a metal shield, heat-pasted to the chassis heatsink, right of the
+   V850 = AUDIO POWER AMPLIFIER (most likely; 7-speaker amp). "FX"+long number reads as
+   a house-marked/custom part (Honda/Panasonic relabel amp ICs), which is why it won't
+   match a catalog search. 2nd possibility: main switching PSU. Either way a power
+   device, not comms. (Small caveat: if a custom ASIC rather than a stock amp, revisit;
+   but the shield+thermal path says power stage.)
+
+BOARD FUNCTIONAL MAP
+--------------------
+  Far left    RF tuner/IF (AN18107 + CF34/CF35 ceramic filters + coils + varicap can)
+  Center-left MN103SH40 Panasonic host (tuner/CD/USB/audio/HMI)
+  Center-right D70F3368 V850ES/SJ3 syscon  -> DUET / GA-NET to iMID  [DUMP TARGET]
+  Right       power supply + FX0218097 audio power amp (heatsinked to chassis)
+  Daughter    YEAPT9C70a-1 preamp/LPF op-amps (BB OPA2134, JRC 2114, ST 072x)
+
+DUMPING THE V850ES/SJ3
+----------------------
+Tool: Renesas MINICUBE2 (QB-MINI2) + QB-Programmer, or PG-FP5/FP6. Speak the V850ES
+single-wire flash/debug interface. (MINICUBE2 discontinued; cheap used.)
+Pins: V850ES flash mode = FLMD0 pulled at reset + programming UART (TXD/RXD) + RESET +
+VDD + GND. Look for a small UNPOPULATED factory header near the V850 (candidates in
+photos: 9-pin CN2 row, pad row by IC403, CN712). Trace which lands on the V850's
+FLMD0/RESET/TXD/RXD.
+SECURITY CAVEAT: V850ES has a security ID at flash 0x70-0x79 (debugger must match to
+start) + read-disable / erase-disable / write-disable flags. If Honda set read-disable
+or a non-default ID, a clean dump is blocked. Automotive parts often lock this; some
+don't — only trying tells. A READ attempt cannot brick the unit (erase/write is the
+dangerous op, and read protection blocks those too). Sources: MINICUBE2 manual (V850
+chapter), Renesas "78K0/78K0R/RL78 and V850 devices flash protection and security
+setting guide".
+
+BEFORE BUYING A PROGRAMMER
+--------------------------
+1. Confirm the DUET/GA-NET harness pins route to the V850 (trace from connector; expect
+   a small transceiver or a couple transistors in between). Confirms the chip + the port.
+2. Check whether that factory header is populated/accessible.
+
+PROGRAMMING-ACCESS DETAIL (from close-up photos IMG_9678-9683)
+-------------------------------------------------------------
+V850 is 144-pin LQFP, 36/side. Silkscreen corner pin numbers: 72/73 at one corner,
+108/109 at another (anchors orientation; need pin-1 dimple + other 2 corners to fully fix).
+Landmarks around the chip:
+  X601 = KSS3.9C4DT  main clock crystal
+  X602 = 32.768 kHz  RTC/sub-clock
+  TP601 = labeled TEST POINT by the 72/73 corner  <-- meter FIRST; factory TP next to the
+          sub-CPU is often RESET / FLMD0 / a UART line.
+  FL601-FL604 = EMI filter beads toward the connectors; off-board signals (DUET/GA-NET)
+          pass through these on the way to the harness.
+  IC703 (by "G80R" transistor), IC706, IC601 (by FL604), IC804="A2240" 8-pin SOIC
+          (identify A2240 — possible bus transceiver or config EEPROM).
+  CN704 = bottom-edge connector.
+
+V850ES flash-programming signal set (need to locate these pins):
+  FLMD0 (held HIGH to enter prog mode; usually board pull-down), /RESET,
+  one serial channel = UART (TXD0/RXD0) OR 3-wire CSI (SI/SO/SCK + HS), VDD, VSS.
+  Programmer: PG-FP5/FP6 or MINICUBE2 + QB-Programmer. If CSI errors, use UART or CSI-HS.
+  Pin numbers: NOT readable from photos; get them from the uPD70F3368 datasheet
+  "Pin Configuration (Top View)" + Renesas app note R01AN0930 (V850ES/SG3,SJ3 Flash
+  Programming). Then confirm on-board by multimeter continuity (start at TP601).
+
+TO GET PIN-EXACT GUIDANCE: (a) one square-on photo of the whole V850 with the pin-1
+dimple + all 4 corner numbers legible; (b) the HU/iMID harness connector pinout (DUET +
+GA_BUS+/-). Then trace connector -> FL6xx -> (transceiver?) -> V850 port pin to find BOTH
+the programming pins and the bus port.
+
+OUTCOME LOGIC
+-------------
+- V850 reads out  -> RE its DUET transmit code directly (same method as CarPlay V850) ->
+  exact frame format for the ESP32 B_CAN->DUET bridge. Best case.
+- V850 read-locked -> no loss; fall back to the bench DUET capture with KNOWN content
+  (analysis/DUET-Capture-Analysis.txt), which needs no firmware.
+Run both in parallel: capture is cheap + guaranteed to produce data; dump is higher
+effort but could yield the whole spec.

@@ -1,0 +1,179 @@
+DUET BENCH BRING-UP + CAPTURE CHECKLIST
+=======================================
+Goal: power the stock screenless radio (39100-T0A-A213-M1) alone on the bench, find the
+DUET line, and capture it while changing known radio state — WITHOUT the iMID and without
+touching the car. Resolves the DUET physical layer, framing, handshake, and several field
+encodings. (Song-text payload mapping may need a one-time iMID hookup later.)
+
+Why this works with no iMID: the radio transmits on DUET on power-up regardless (the forum
+capture was taken from a HU "not connected to the car"). You control known content directly
+ON THE RADIO (frequency, band, volume, clock, RDS text) and watch which bytes change.
+
+--------------------------------------------------------------------------------
+0. GEAR
+--------------------------------------------------------------------------------
+[ ] USB logic analyzer (cheap 24 MHz 8-ch FX2 stick is enough; works with Saleae Logic 1).
+[ ] Saleae Logic 1 software installed (you already have it) — or PulseView (sigrok).
+[ ] Micro test-hook clips / IC grabbers.
+[ ] 12 V bench supply (set current limit ~2-3 A) OR spare 12 V battery / jump pack
+    IN SERIES WITH A 5 A FUSE. Current limiting matters — it protects against a slip/short.
+[ ] Multimeter.
+[ ] Jumper wires; a short piece of wire for an FM antenna.
+[ ] (Optional) A speaker or two — NOT required for DUET; only if you want to hear audio.
+
+--------------------------------------------------------------------------------
+1. INFO TO HAVE FIRST (send me these; I'll fill in the exact pins)
+--------------------------------------------------------------------------------
+[ ] Radio POWER connector pinout -> identify: B+ (constant 12 V), ACC (switched 12 V),
+    GND. (Photo of the connectors + any Honda pinout works; I'll mark the three pins.)
+DUET pins are KNOWN. RADIO SIDE = Audio Unit Connector B (20P):
+    B5  DUET_TX   (GRN)    <-> iMID A29
+    B4  DUET_RX   (RED)    <-> iMID A13
+    B14 DUET_CONT (LT GRN) <-> iMID A30
+    B15 SH_DUET   (GRY, DUET shield = ground reference)
+    B3 B_CAN-L (BLU) <-> A15 ; B13 B_CAN-H (PNK) <-> A31
+  DIRECTION IS AMBIGUOUS from the net names (both ends call them DUET_RX/DUET_TX). So probe
+  BOTH B4 and B5 (+ B14). With the radio powered alone and a CD playing, the line showing
+  active data bursts = the radio->iMID now-playing channel. (Best guess: DUET_TX/B5 if named
+  from the audio unit, but confirm by capture.) Ground ref = B15 SH_DUET or chassis ground.
+
+POWER PINS KNOWN (Audio Unit Connector A): A3 +B_AUDIO = constant 12V ; A24 ACC = switched
+12V ; A1 GND. Bench: tie A3+A24 to +12V, A1 to ground.
+  Possible bench gotcha: A12 SCTY_RADIO_SW = anti-theft/security interlock (signal from MICU).
+  With no MICU, the radio MIGHT come up security-limited (e.g., no audio / locked status) but
+  should still boot + drive DUET for basic states. A21 SWD+B = amp remote-enable (not needed).
+  A13 K_LINE = ISO9141/KWP2000 diagnostic serial (HDS) — NOT needed; not the now-playing path.
+
+--------------------------------------------------------------------------------
+2. POWER BRING-UP  (do this before any probing)
+--------------------------------------------------------------------------------
+[ ] Supply OFF. Wire: supply + -> A3 (+B_AUDIO) AND A24 (ACC) tied together; supply - -> A1
+    (GND). Double-check polarity (reversed 12 V can kill the radio).
+[ ] Set supply current limit ~2-3 A, voltage 12.0-13.8 V.
+[ ] Power ON. Idle draw should be small (tens-hundreds of mA). If it slams into current
+    limit / gets hot -> power off, recheck wiring (short or reversed polarity).
+[ ] Confirm "alive": it draws steady current; if a speaker is attached you may hear a
+    relay/pop or tuner hiss. Screenless radio has no display, so current + audio are your
+    only "it's on" signs.
+[ ] Establish COMMON GROUND: the analyzer's GND, the radio GND, and the supply - must all
+    be tied together, or captures will be garbage.
+
+--------------------------------------------------------------------------------
+3. CHECK THE DUET SIGNAL LEVEL  (protects the analyzer)
+--------------------------------------------------------------------------------
+[ ] Multimeter DC volts on the DUET pin vs GND, radio powered: note idle voltage.
+[ ] Set meter to show activity (or just note it wiggles). Expected: a logic signal.
+[ ] LEVEL RULE:
+      - If DUET swings 0-~5 V  -> probe directly (cheap analyzers are 5 V tolerant).
+      - If it swings higher (toward 12 V) -> add a series 1 k resistor, or a divider
+        (e.g. 10k/10k for ~2:1 on a ~12 V signal), so the analyzer input stays <=5 V.
+    (GA_SYS_ON sits ~10 V by design — don't confuse it with the data line.)
+
+--------------------------------------------------------------------------------
+4. FIRST CAPTURE — confirm you see the signal
+--------------------------------------------------------------------------------
+[ ] Clip CH0 -> B5 DUET_TX, CH1 -> B4 DUET_RX, CH2 -> B14 DUET_CONT, analyzer GND -> B15
+    SH_DUET (or chassis GND). (Optional CH3 -> B3 B_CAN-L.) DUET is 3-wire bidirectional
+    (RX/TX/CONT) — capture all three; the line with active bursts during CD playback is the
+    radio's now-playing output.
+[ ] Saleae Logic 1 settings: sample rate 24 MHz (or max), capture ~3-5 s. Trigger: none
+    for the first look (free-run).
+[ ] Power the radio / press a button and record. You should see bursts (the handshake at
+    minimum). If flat line: wrong pin, no common ground, or radio not fully on.
+[ ] Save this baseline as:  cap00_powerup.logicdata  (or .sal / export CSV).
+
+--------------------------------------------------------------------------------
+5. CONTROLLED "KNOWN CONTENT" CAPTURES  (the decode gold)
+--------------------------------------------------------------------------------
+For each, start recording, do the action, stop. WRITE DOWN the exact value + the capture
+time of the change so bytes can be matched to meaning. One action per capture is cleanest.
+
+[ ] cap01_freq_A:  tune to a specific FM freq (e.g. 87.9). Record a few seconds.
+[ ] cap02_freq_B:  tune to a clearly different freq (e.g. 107.9). (Diff vs cap01 = the
+    frequency field.)
+[ ] cap03_band:    switch FM <-> AM.
+[ ] cap04_volume:  change volume several steps (note start/end value).
+[ ] cap05_clock:   leave idle ~1 min capturing (clock-tick / heartbeat frames).
+[ ] cap06_rds:     attach the wire antenna, tune an FM station WITH RDS, let it sit so the
+    station name + radiotext update. (This gives TEXT-type frames — the format we need for
+    song title/artist.) Note the station's call letters / any radiotext you can look up.
+[ ] cap07_cdtext:  PRIMARY. Insert a CD burned with CD-TEXT (known title/artist per track).
+    BOTH the old and new radios have a CD slot, and CD is HU-fed to the iMID over DUET, so
+    this directly shows the "HU -> iMID now-playing TEXT" channel the bridge will likely
+    hijack (CD is a top masquerade candidate — see DUET-Bridge-Option.txt). Play track 1
+    (known title/artist), then SKIP to track 2 (different known title/artist) mid-capture;
+    note both titles + the skip time.
+    How: burn as an AUDIO CD (not an MP3 data disc) with CD-TEXT enabled in the burner app.
+    Use distinctive strings ("TITLE AAAA" / "ARTIST BBBB") so they're easy to spot in bytes.
+[ ] cap08_usb:     (If the radio plays USB itself) play a file with KNOWN ID3 title/artist;
+    switch to a second known title mid-capture. In the 2012-14 setup the iMID may OWN USB,
+    so the radio may not announce USB over DUET at all — if nothing changes on the bus,
+    that's itself a useful finding (confirms USB is iMID-owned, so masquerade as CD/BT, not
+    iPod/USB). RDS + CD-Text already cover the text-frame need.
+
+--------------------------------------------------------------------------------
+6. LABEL + SEND
+--------------------------------------------------------------------------------
+[ ] Keep a short log: capNN -> action -> exact value -> time-of-change. (A plain text file.)
+[ ] Send me the capture files (or CSV exports) + that log. With known content I can line
+    decoded bytes up against each change and work out the DUET framing + field encodings.
+[ ] Save everything under the project, e.g. firmware/analysis/captures/.
+
+--------------------------------------------------------------------------------
+7. CAPTURE SETTINGS CHEAT-SHEET
+--------------------------------------------------------------------------------
+  Sample rate: 24 MHz (bit cell ~3 us => ~70 samples/bit, plenty). Higher is fine.
+  Channels:    CH0 DUET (required) + GND. Optional CH1 GA_BUS+, CH2 GA_SYS_ON.
+  Duration:    3-5 s per action capture; ~1 min for the idle/clock one.
+  Trigger:     none/free-run is fine; you're correlating by the action you perform.
+  Export:      native .logicdata/.sal is best; CSV transition export also works.
+
+--------------------------------------------------------------------------------
+8. TROUBLESHOOTING
+--------------------------------------------------------------------------------
+  Flat line / no edges:     wrong pin; no common ground; radio not on; or level too high and
+                            clamped — recheck section 3.
+  Noisy / ringing edges:    expected (the forum capture had 40-200 ns ringing); we filter it.
+  Radio won't power:        ACC not tied to 12 V; polarity reversed; current limit too low.
+  Analyzer disconnects:     USB2 bandwidth — use fewer channels (just CH0) at 24 MHz.
+  Only see one short burst:  that's likely the handshake with no iMID acking. Still useful.
+                            If no song/RDS text frames appear at all, the text path may need
+                            the iMID connected — defer that to the final hookup.
+
+--------------------------------------------------------------------------------
+9. DON'T
+--------------------------------------------------------------------------------
+  - Don't reverse 12 V polarity. Don't run without current limiting / a fuse.
+  - Don't probe a >5 V line straight into a cheap analyzer (section 3).
+  - Don't forget the common ground tie between supply, radio, and analyzer.
+  - Don't short adjacent pins with bare probes — use the hook clips.
+
+================================================================================
+BENCH REALITY (2026-11-16) — stock radio won't play; feedback + HDCC notes
+================================================================================
+Powering the 39100-T0A on the bench (A3 +B_AUDIO + A24 ACC tied to +12V, A1 GND): the
+unit BOOTS (CD insert/eject + ~1s spin work = MCU + mechanism alive) but will NOT enter
+play mode -- CD spins ~1s then stops, and the CD/FM source buttons do nothing.
+Most likely cause: SECURITY / B_CAN ENABLE-LOCK. These radios gate audio operation on a
+B_CAN handshake from the MICU (ignition status + anti-theft, A12 SCTY_RADIO_SW). With no
+B_CAN/MICU present the radio boots but refuses to play; the anti-theft part may be
+VIN/MICU-paired (possible hard stop on the bench).
+Second suspect: SUPPLY BROWN-OUT on CD spin-up ("spins then stops" is the classic signature)
+-- raise the current limit to ~5A / use a battery, and watch the supply voltage hold during
+the spin.
+
+DIAGNOSING WITH NO SCREEN/SPEAKERS: you have almost no feedback. Two fixes:
+  * CONNECT A SPEAKER to the Audio Unit Connector A speaker outputs -> FM should hiss/tune,
+    CD should be audible. Without it, "FM does nothing" is unmeasurable.
+  * Watch supply CURRENT for activity (jumps on button press) and VOLTAGE for brown-out.
+Also try B+ first, THEN apply ACC separately (some units want to see the ACC transition).
+
+CONSEQUENCE: capturing real now-playing (CD-Text) frames ON THE BENCH may be blocked by the
+security lock. Viable routes instead:
+  * HDCC/AXHN-1 for the PROTOCOL (framing/handshake) -- see DUET-Bridge-Option.txt.
+  * IN-CAR back-probe of DUET for the now-playing PAYLOAD (everything already enabled there).
+
+HDCC/AXHN-1 ANALYZER SAFETY: DUET_CONT is tied to ACC = static 12V. It is NOT a data line --
+it carries no bits -- so DO NOT clip the (5V) analyzer to it; it would exceed the input rating.
+Capture only DUET_TX / DUET_RX (meter them first: expect <=5V logic, probe direct; if >5V use a
+divider). Confirm DUET_CONT state with a multimeter (~12V with ACC on).

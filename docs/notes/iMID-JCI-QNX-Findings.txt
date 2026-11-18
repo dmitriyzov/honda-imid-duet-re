@@ -1,0 +1,137 @@
+iMID internals + firmware acquisition (JCI / SH7761 / QNX) — from a 9th-gen Accord thread
+=========================================================================================
+2026-11-16. Source: driveaccord.net "iMid software hacking/rooting discussion" thread, FIRST
+POST (user-pasted; the forum is bot-gated, so not independently fetched/verified by us).
+SCOPE: 9th-gen Accord (2013-2017) iMID. Applicability to the 2012-14 CR-V iMID is INFERRED
+(shared Honda/JCI iMID platform is likely) but NOT CONFIRMED — verify by part number /
+HFL-updater coverage / teardown. Treat the whole post as a credible-but-second-hand report.
+
+REPORTED FACTS (from the poster):
+- VENDOR: the iMID is made by Johnson Controls Inc. (JCI) — NOT Mitsubishi/Melco (that is the
+  head unit). Different vendor, different software stack.
+- CPU: non-navi iMID = Renesas SH7761, 400 MHz, SH-4. So the iMID is a capable SH-4 app
+  processor, NOT a tiny MCU — same ISA family as the HU's R-Car SH4, so our SH-4 tooling applies
+  (Ghidra SuperH4, tools/sh4/sh4dis_cap.py).
+- OS: custom QNX built for the SH7761 (likely QNX Car Platform). NOT Windows CE -> REFUTES the
+  drive2.ru "iMID runs WinCE" rumor.
+- FILESYSTEM: ETFS (QNX Embedded Transaction FS). /dev/etfs1 = raw boot image; userland mounts
+  to /dev/etfs2.
+- GUI: driven by Adobe Flash with heavy XML configuration -> display layouts may be Flash/XML
+  assets, potentially moddable without touching native code.
+
+FIRMWARE ACQUISITION (the key lead):
+- The official Honda "HFL updater" (HandsFreeLink; ~$10, from the 2014 "iOS in the Car / Siri"
+  update saga) DOWNLOADS EVERY iMID firmware update release and caches them locally at
+  C:\JohnsonControlsIncBRT\UpdatePackages. Confirms the user's recollection that Accord iMIDs
+  update over Bluetooth via a Honda tool.
+- Each package = a gzip archive (use 7zip). Inside: a root .ini compatibility manifest + 18
+  gzipped sub-packages up.0 .. up.17.
+    up.0        = main_instructions.ini (offsets of the nand files in up.2..up.17)
+    up.2..up.17 = 'whole_nand' folders = gzipped chunks of the userland ETFS image (-> /dev/etfs2)
+- Tools to work ETFS: a QNX eval image in VMware; commands fs-etfs-ram + etfsctl. The poster was
+  STUCK mounting the raw ETFS chunks as one filesystem (`mount -t etfs /dev/etfs2 /tmp` errored);
+  UNRESOLVED in the first post.
+
+WHY THIS MATTERS FOR THE DUET BRIDGE:
+- The iMID firmware contains the DUET RECEIVER/parser -> a STATIC route to decode DUET framing
+  AND exactly which source messages/fields the iMID accepts (= the masquerade answer), which
+  complements or beats hardware sniffing. QNX binaries are ELF.
+- The Flash/XML GUI may expose the display field structure directly.
+
+OPEN / TO VERIFY:
+- Is the 2012-14 CR-V iMID the same JCI/SH7761/QNX unit? UNCONFIRMED. (CR-V iMID part is
+  78260-T0A-...; the user's bench "newer" iMID was 78260-TR7-A150 = Civic.) Check via part
+  number, whether the HFL updater carries a CR-V iMID package, or a teardown (look for an SH7761).
+- Is the HFL updater / JCI update server still reachable in 2026? The lead is the tool + any
+  surviving local UpdatePackages cache.
+- Mounting the ETFS chunks (the poster's blocker). Only the FIRST post is captured here; later
+  posts may resolve it or add rooting/mod results.
+
+---- FIRMWARE-TOOL AVAILABILITY (searched 2026-11-16) ----
+Tried to locate the consumer HFL/JCI updater the forum poster used (~$10, caches packages to
+C:\JohnsonControlsIncBRT\UpdatePackages). NO surviving public download found. Two distinct tools:
+  * DEALER HDS tool = exists, but reflashes the module in-car over Bluetooth and gives NO file
+    (Honda/Acura TSBs, e.g. NHTSA SB-10053268-3956; support 800-245-4343). Wrong vector.
+  * CONSUMER PC utility (JCI, Siri-Eyes-Free era ~2012-2015) = the one that cached firmware
+    packages. Appears DEFUNCT; not on Honda sites or in search/archive.
+Current official owner path usb.honda.com / Wi-Fi "System Updates" is for the NEWER Display
+Audio firmware (VIN-tied), not the old iMID/HFL module -> dead end for a 2012-14 iMID.
+REALISTIC LEADS (unverified):
+  1. The driveaccord "iOS in the Car / Siri Update" thread the poster cited has the original
+     $10 instructions/link (bot-gated; user can read). Likely dead, but names the tool.
+  2. Ask a thread member for their cached C:\JohnsonControlsIncBRT\UpdatePackages files = actual
+     firmware bytes, skips the tool. BEST outcome.
+  3. web.archive.org for handsfreelink.com / the old download page (archive.org is fetchable if
+     we get the exact URL).
+CAVEAT: packages are for the 9th-gen ACCORD iMID; CR-V 2012-14 iMID coverage + its being the same
+JCI/SH7761/QNX unit are both UNCONFIRMED. The tool checks compatibility by PART NUMBER -> confirm
+the CR-V iMID part number is in scope before paying.
+
+---- HDS CORRECTION + FIRMWARE DUMP/COMPARE STRATEGY (2026-11-17) ----
+TOOL = HDS (Honda Diagnostic System, PRE-2017; iHDS is 2017+), day-pass licensed (~$10). HDS
+includes the HFT/HFL update tool = what we were calling the "HFL updater". Still no confirmed
+download source. HDS reflashes in-car, but per the Accord thread its JCI packages cache locally
+(C:\JohnsonControlsIncBRT\UpdatePackages) = the file we want.
+
+DUMPING iMID FIRMWARE (hardware, if HDS/packages unavailable) -- assuming JCI SH7761/QNX/ETFS-on-NAND:
+  1. NAND flash chip read = most reliable. ID the NAND on the iMID board; read in-circuit (hard) or
+     desolder + NAND programmer -> raw ETFS image. Needs board access + NAND part number.
+  2. SH-4 H-UDI/JTAG (SH7761 has it) via a Renesas E10A-class emulator -> halt + read. Niche tooling.
+  3. QNX serial console (UART) if exposed -> possible shell + copy FS. Usually locked.
+  4. CLEANEST: the HDS update package (software, no hardware) -- gated on HDS + a package covering
+     this unit's part number.
+  Neither iMID opened/ID'd yet. Start: open one, read NAND + SoC markings, confirm it's an SH7761.
+
+COMPARE-AND-MODIFY (user idea; promising; GATED on getting firmware):
+  If old (DUET) and new (B_CAN) iMIDs are the same JCI/SH7761/QNX platform, firmware likely shares
+  most code, differing mainly in the input-bus handler. Old iMID connector ALREADY has B_CAN pins
+  (A15/A31). Two routes:
+   A. FLASH the new (CAN) firmware onto the OLD hardware -> native CAN now-playing AND keeps video
+      input -> both camera + now-playing, NO external bridge. Risks: part-number compat check may
+      reject/brick; new fw may not drive old board's video path; brick recovery.
+   B. PATCH the old firmware to add a B_CAN now-playing listener, using the new firmware's CAN parser
+      as reference (diff the two images). Keeps all old features (video); controlled; real QNX/SH4
+      RE+dev effort.
+  Either could ELIMINATE the ESP32 bridge. Trade-off: higher reward (native, keeps video, no extra
+  HW) but higher risk + gated on firmware access + flashability. Keep the ESP32 bridge as the
+  near-term sure thing; this as the elegant long-shot.
+
+DUDU CAN LOG (log_2026-07-26_0.txt, from the dudu-auto thread): NOT an OEM iMID capture. Internal
+log of an AFTERMARKET DUDU Android unit (UIS7870) + a Ruizhicheng "CanBox" (protocolId 4325674,
+"睿智诚15款本田CRV高配", box HW HD-RZ-01-0002-N12). Frames = CanBox->Android proprietary protocol:
+2e <type> <len> <payload> <cksum>, cksum = ~sum(type..payload)&0xFF. Sampled content = climate
+(BentianAirRecei) + mileage; no OEM iMID now-playing/clock frames. Confirms 2015 CR-V data rides
+CAN + a CanBox decodes it, but adds no OEM iMID internals. (Dudu-auto thread itself: JS-rendered,
+not yet fetched -- awaiting user paste.)
+
+---- HDS ACQUISITION + iMID PRESENCE-HANDSHAKE (2026-11-17, user-supplied forum notes) ----
+HDS ACQUISITION (concrete): Honda account -> Honda download manager -> check updates -> select
+HDS -> $10 / 24-hour pass. Slow (~5 hr) download. Honda's own techinfo distribution. This is the
+path to HDS + its cached JCI update packages (UpdatePackages) = the firmware, without chip work.
+
+iMID PRESENCE HANDSHAKE (the key behavioral concept; plausible, not yet verified in our binary):
+  Per a dudu-auto feature-request post, the iMID behaves by a bus "OEM head unit present" flag:
+    * FLAG PRESENT  -> iMID DEFERS clock + media to the head unit AND LOCKS its own manual clock
+      menu (steering-wheel MENU/SOURCE).
+    * FLAG ABSENT   -> iMID runs STANDALONE: manual clock works; doesn't expect external now-playing.
+  => REQUIREMENT FOR THE BRIDGE: to get the old iMID to ACCEPT injected now-playing, the bridge must
+     assert "OEM HU present" with the correct handshake, not just send now-playing frames. Likely a
+     DUET analog -> explains why the Metra HDCC needed DUET_CONT tied to ACC (presence handshake).
+  Our check: grep of HU firmware (MiconMsgLib/CANMsgLib + strings) for a named present/navi/standalone
+  flag found NOTHING -> not confirmed, not refuted; may live in the GA-Net status/slave classes
+  (GaNetSlaveInfo/GaNetStatusInfo/RequestGaNetStatus) or the sub-CPU GADISP B_CAN emission.
+
+ERA-SPECIFIC FRAMES: 2012-14 vs 2015-16 B-CAN frames reportedly differ in IDs, payloads, AND
+checksums (time-sync + media metadata). An aftermarket Raise CANBUS box fails on a 2015-16 iMID
+because it broadcasts pre-facelift (2012-14) frames the facelift iMID rejects. Takeaway: emulate the
+TARGET generation's frames exactly.
+
+SHARPENS THE COMPARE-AND-MODIFY DREAM: the user's CarPlay HU is itself a 2015-16 facelift unit, so it
+already emits facelift B-CAN now-playing (our traced RN_GADISP -> sub-CPU -> B_CAN). A 2015-16 iMID
+accepts those natively (OEM pairing). => old iMID HARDWARE (video) running FACELIFT firmware would
+accept the HU's B-CAN now-playing DIRECTLY -- no bridge, no DUET. Gated on: same flashable platform,
+part-number compat not bricking, facelift fw driving the old board's video path.
+
+GRAIN OF SALT: the dudu post is an aftermarket-vendor feature request, LLM-polished; "Honda Connect/
+Android" is EU-market framing (the US CR-V HU is WinCE). Treat specific frame/flag claims as leads,
+not facts. Bankable: (a) HDS obtainable $10/24h; (b) the presence-handshake behavior (testable).
