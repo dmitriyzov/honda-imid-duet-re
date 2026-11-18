@@ -2,9 +2,15 @@
 
 **Goal.** Get CarPlay "Now Playing" text onto the user's *installed* 2012–14 iMID. That
 iMID is kept because it hosts the front-camera video input (used for tight-space parking);
-the newer B_CAN iMID can't take that video. The 2015–16 CarPlay head unit emits now-playing
-on **B_CAN**; the old iMID receives it over **DUET** — so a small translator sits between
-them.
+the newer B_CAN iMID can't take that video. The old iMID receives now-playing over **DUET**,
+so a small translator sits between the new head unit and it.
+
+> **Correction to the original premise.** The plan assumed the 2015–16 head unit emits
+> now-playing on B_CAN and the bridge merely forwards it. That holds for **CD, radio, iPod,
+> USB and Bluetooth** — but **not for CarPlay**, which hands the sub-CPU a 3-byte status
+> (`DIPO_IMID_STATUS_APPS`) and no track text. So the DUET side is finished while the *input*
+> side is the open problem. [../bridge/README.md](../bridge/README.md) lays out the three ways
+> out and recommends one.
 
 Confidence markers: **Verified** / **Inferred** / **Open**.
 
@@ -44,23 +50,26 @@ confirms DUET is specifically the base/no-screen-radio audio-display link.
 
 Full pinout: [../reference/duet-pinout.csv](../reference/duet-pinout.csv).
 
-## Bridge architecture — **Inferred**
+## Bridge architecture
 
-`B_CAN` (from the CarPlay HU) → **ESP32** (or similar) → `DUET` (to the old iMID).
+`<metadata source>` → **ESP32** (or similar) → `DUET` (to the old iMID).
 
-- **B_CAN side** is well understood and decodable statically: the HU already emits
-  now-playing on B_CAN for iPod/USB/BT/CD, and CarPlay is made to appear there as "iPod"
-  via a 2-byte sub-CPU patch. That work lives in the sibling **honda-sasanqua-re** repo
-  (`docs/07-resona-extdisp.md`, `docs/notes/DESIGN-CarPlay-to-iMID.txt`).
-- **DUET side** is now a formatting task: emit the decoded frames (see the protocol spec)
-  at 19,200 8N1. The bridge is the *sender*; the iMID ACKs each frame with `0x06` on its
-  own wire, and **nothing must be answered** to keep the link alive.
+- **DUET side — built and verified.** [../bridge/](../bridge/) holds a portable C99 frame
+  builder and a flashable ESP32 sketch; both reproduce captured head-unit frames byte for
+  byte. The bridge is the *sender*; the iMID ACKs each frame with `0x06` on its own wire, and
+  **nothing must be answered** to keep the link alive.
+- **Input side — open, and the real remaining work.** B_CAN carries now-playing for
+  CD/radio/iPod/USB/BT but *not* for CarPlay; making CarPlay emit it needs the sibling repo's
+  sub-CPU patch (`honda-sasanqua-re` `docs/07-resona-extdisp.md`,
+  `docs/notes/DESIGN-CarPlay-to-iMID.txt`), whose deployment is unsolved. The alternative is
+  to take metadata from the phone over Bluetooth AVRCP and skip the head unit entirely.
+  Options and recommendation: [../bridge/README.md](../bridge/README.md).
 - The camera path is untouched (separate analog video into the iMID); the bridge only
   *adds* now-playing and is fully reversible (unplug it).
 
 ## Keeping the link alive — the presence heartbeat — **Partly decoded**
 
-The HU sends a `29 30 …` status frame every ~1.5 s while connected. Its continuous
+The HU sends a `29 30 …` status frame every ~1.0 s while connected. Its continuous
 presence is the de-facto **"HU present"** signal: the iMID defers its own clock-adjust menu
 while it flows (explaining the two clock menus owners report). Whether the bridge must emit
 this heartbeat for the iMID to accept injected now-playing is **Open** — likely yes, by
@@ -114,8 +123,18 @@ the full decode, so this is no longer blocking. See
 
 ## Open items
 
-- Clock **value** encoding (`0b 50 12 0a` frames) — capture a known time (e.g. 12:34).
-- Explicit "HU present" **bit** vs. the heartbeat's presence — needs a HU-unplugged diff.
-- Exact payload **pad length** the iMID expects.
-- Whether the bridge must emit the `29 30` heartbeat to be accepted.
-- Where the bridge reads CarPlay's now-playing — the B_CAN side, in **honda-sasanqua-re**.
+**Closed since the last pass:** the payload pad length (exactly **71 bytes**) and the
+clock-set **minute** encoding (**BCD**, cross-confirmed against the `05 3a` minute frames).
+Both are in [../reference/duet-nowplaying-protocol.md](../reference/duet-nowplaying-protocol.md).
+
+Still open, in priority order:
+
+1. **Where the metadata comes from** — the critical path now. See
+   [../bridge/README.md](../bridge/README.md).
+2. **Does the iMID accept injected frames bare?** i.e. without the `29 30` heartbeat, and
+   without the clear-then-populate burst. One bench session with the ESP32 sketch in
+   `MODE_SERIAL` answers both, and tells us whether the heartbeat must be synthesised.
+3. **The clock-set hour byte** — inferred as byte 9 but never observed changing. Settled by a
+   capture that *sweeps the hour by several hours*, not by a capture at a known time.
+4. **An explicit "HU present" bit** vs. the heartbeat's mere presence — needs a HU-unplugged
+   diff. Likely moot if (2) says the iMID accepts frames bare.

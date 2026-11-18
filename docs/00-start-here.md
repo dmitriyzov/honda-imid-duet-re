@@ -10,8 +10,14 @@ An index by what you're trying to do, not by what we happened to look at.
 2. [01-duet-imid-bridge.md](01-duet-imid-bridge.md) — the bridge plan end to end: which
    wire, what else is on the bus, the presence heartbeat, the ACK reply, and the open
    questions (clock value encoding, exact pad length).
-3. [../tools/duet/duet_decode.py](../tools/duet/duet_decode.py) — feed it a Saleae CSV and
-   it prints each frame decoded and checksum-checked. Use it to validate your own captures.
+3. [../bridge/README.md](../bridge/README.md) — the built transmit side (portable C99 +
+   ESP32 sketch) and, more important, the **metadata-source problem**: CarPlay does not put
+   track text on B_CAN. Read this before you buy parts.
+4. [../tools/duet/duet_decode.py](../tools/duet/duet_decode.py) — feed it a Saleae CSV and
+   it prints each frame decoded and checksum-checked. It **deglitches first**; an unfiltered
+   decode of these captures is wrong in ways that look right.
+5. [../tools/duet/duet_encode.py](../tools/duet/duet_encode.py) — the inverse. Run it with no
+   arguments and it self-tests against frames captured from the real head unit.
 
 ## "I want to wire up a capture"
 
@@ -35,13 +41,20 @@ firmware section in [01-duet-imid-bridge.md](01-duet-imid-bridge.md).
 
 ## "I want to know what is NOT known"
 
-- Clock **value** encoding in the `0b 50 12 0a` frames — capture a *known* time to crack it.
+- The clock-set **hour** byte. Minutes are solved (BCD). The hour is a guess, because no
+  capture has ever shown that byte change — so capture the HU clock flow while **sweeping the
+  hour by several hours**, not merely at a known time.
 - An explicit "HU present" **bit** (vs. the heartbeat's mere presence) — needs a
   HU-unplugged capture to diff.
-- Exact payload **pad length** the iMID expects — start by sending `header+type+04+text`,
-  pad with `00` only if the iMID is picky.
-- Where the bridge reads CarPlay's title/artist/album — that lives on the **B_CAN** side in
+- Whether the iMID requires the `29 30` heartbeat, or the clear-then-populate burst, before it
+  accepts injected now-playing. One bench session with the ESP32 sketch answers both.
+- **Where the metadata comes from.** This is now the critical path, and it is *not* "read it
+  off B_CAN": the CarPlay source emits only a 3-byte "Apps" status, no track text. B_CAN does
+  carry it for CD/radio/iPod/USB/Bluetooth. See [../bridge/README.md](../bridge/README.md) and
   the sibling [honda-sasanqua-re](https://github.com/dmitriyzov/honda-sasanqua-re) repo.
+
+**Solved since the last pass:** the payload pad length (exactly 71 bytes) and the clock
+*minute* encoding (BCD).
 
 ## How to read these documents
 
