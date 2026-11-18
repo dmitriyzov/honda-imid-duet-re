@@ -8,7 +8,7 @@ An index by what you're trying to do, not by what we happened to look at.
    the **decoded** wire protocol: physical layer, DLE/STX/ETX framing, the payload, the
    type byte, the checksum, worked examples. This is the thing you implement.
 2. [01-duet-imid-bridge.md](01-duet-imid-bridge.md) — the bridge plan end to end: which
-   wire, what else is on the bus, the presence heartbeat, the ACK reply, and the open
+   wire, what else is on the bus, the handshake and ACK rules, the presence beacon, and the open
    questions (clock value encoding, exact pad length).
 3. [../bridge/README.md](../bridge/README.md) — the built transmit side (portable C99 +
    ESP32 sketch) and, more important, the **metadata-source problem**: CarPlay does not put
@@ -46,15 +46,19 @@ firmware section in [01-duet-imid-bridge.md](01-duet-imid-bridge.md).
   hour by several hours**, not merely at a known time.
 - An explicit "HU present" **bit** (vs. the heartbeat's mere presence) — needs a
   HU-unplugged capture to diff.
-- Whether the iMID requires the `29 30` heartbeat, or the clear-then-populate burst, before it
-  accepts injected now-playing. One bench session with the ESP32 sketch answers both.
-- **Where the metadata comes from.** This is now the critical path, and it is *not* "read it
-  off B_CAN": the CarPlay source emits only a 3-byte "Apps" status, no track text. B_CAN does
-  carry it for CD/radio/iPod/USB/Bluetooth. See [../bridge/README.md](../bridge/README.md) and
-  the sibling [honda-sasanqua-re](https://github.com/dmitriyzov/honda-sasanqua-re) repo.
+- Whether the iMID requires the HU's periodic traffic (the ~5.15 s idle beacon group, or the
+  ~1 s media status), or the clear-then-populate burst, before it accepts injected
+  now-playing. One bench session with the ESP32 sketch answers all of it. The **handshake**
+  itself is no longer open: the iMID polls, the bridge must ACK, and the sketch does.
+**Decided, not open:** the metadata source. CarPlay will be made to report as **CD (or USB)**
+upstream, so the bridge reads the CD/USB external-display path that already carries track text
+— not anything CarPlay-specific. Cost: a CD icon instead of cover art. See
+[../bridge/README.md](../bridge/README.md) and the sibling
+[honda-sasanqua-re](https://github.com/dmitriyzov/honda-sasanqua-re) repo.
 
-**Solved since the last pass:** the payload pad length (exactly 71 bytes) and the clock
-*minute* encoding (BCD).
+**Solved since the last pass:** the payload pad length (71 bytes), the clock *minute* encoding
+(BCD), the frame **length/opcode** structure, and the **handshake** — the iMID initiates and
+the bridge must ACK, which supersedes "nothing must be answered".
 
 ## How to read these documents
 

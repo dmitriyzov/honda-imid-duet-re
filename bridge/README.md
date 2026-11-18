@@ -1,7 +1,14 @@
 # The bridge
 
-The DUET **transmit** side is finished and verified; the **metadata source** is the
-open problem, and it is not where the hand-off assumed it was.
+The DUET side is finished and verified. The **metadata source is decided**: patch the head
+unit so CarPlay's now-playing is emitted on the existing **CD (or USB) external-display
+path**, so the iMID renders it as if a CD were playing. The accepted cost is a CD icon
+instead of cover art — artwork never leaves the HU on any bus anyway, so no approach gets it
+without emulating an iPod on the iMID's own port.
+
+That makes the bridge's input the *existing, already-working* CD/USB metadata path rather
+than anything CarPlay-specific, which is what the firmware work in the sibling
+**honda-sasanqua-re** repo delivers. Nothing below blocks on CarPlay any more.
 
 - [`esp32-duet-tx/duet_tx.h`](esp32-duet-tx/duet_tx.h) — portable C99 frame builder.
   Byte-for-byte identical to captured head-unit frames (checked by
@@ -15,44 +22,27 @@ open problem, and it is not where the hand-off assumed it was.
 | ESP32 | iMID 32P | note |
 |---|---|---|
 | TX (GPIO17) | `DUET_RX` A13 | level-shift 3.3 V → 5 V if frames are not latched |
-| RX (GPIO16) | `DUET_TX` A29 | optional — the iMID's `0x06` ACKs |
+| RX (GPIO16) | `DUET_TX` A29 | **required, not optional** — the iMID polls at power-up and must be ACKed |
 | GND | GND | required |
 | — | `DUET_CONT` A30 | **never connect.** Static ~12 V enable, not data |
 
-## The metadata problem — read this before building
+The sketch ACKs every well-formed frame the iMID sends. That is the handshake: the iMID is the
+link initiator and repeats its op-`0xd4` poll every ~320 ms until something answers.
 
-The hand-off premise was "the 2015-16 CarPlay head unit emits now-playing on B_CAN, so
-the bridge just forwards it." The sibling repo's static analysis says otherwise, and the
-distinction decides the whole architecture:
+## Why the input side is the CD path, and not B_CAN-during-CarPlay
 
-- **CD / radio / iPod / USB / Bluetooth** sources *do* hand track text to the V850
-  sub-CPU, which builds the B_CAN meter frames. A B_CAN → DUET bridge works for these.
-- **CarPlay does not.** `RN_ExtDispCarPlay_NotifyStatus` carries a 3-byte status only
-  (`DIPO_IMID_STATUS_APPS`); the sub-CPU maps CarPlay to display state 11, which drops
-  track text. The iAP2 `NowPlayingUpdate` payload *is* received and queued in
-  `NEventWatcher.exe`, but no path from there to the B_CAN sender has been found.
-  See honda-sasanqua-re `docs/notes/CarPlay_Metadata_Findings.txt` and
-  `docs/notes/DESIGN-CarPlay-to-iMID.txt`.
+Worth recording so it is not re-litigated: a bridge that simply listens on B_CAN while CarPlay
+plays would hear nothing. Per the sibling repo's static analysis
+(`docs/notes/CarPlay_Metadata_Findings.txt`, `docs/notes/DESIGN-CarPlay-to-iMID.txt`), CD,
+radio, iPod, USB and Bluetooth sources hand track text to the V850 sub-CPU, which builds the
+B_CAN meter frames — but CarPlay hands it only a 3-byte status
+(`DIPO_IMID_STATUS_APPS`), and the sub-CPU maps CarPlay to display state 11, which drops track
+text. The iAP2 `NowPlayingUpdate` payload is received and queued in `NEventWatcher.exe`, but no
+path from there to the B_CAN sender has been found.
 
-So there is nothing on B_CAN to forward *while CarPlay is playing*. Three ways out:
-
-1. **Ship it for the sources that work.** Build the bridge now against B_CAN; it gives
-   title/artist/album for Bluetooth, USB and CD immediately. CarPlay stays "Apps" until
-   option 2 lands. This is the only option with no unsolved dependency, and the DUET
-   side is identical in all three.
-2. **Patch the head unit** (the sibling project's 2-byte sub-CPU change + a CE-side
-   bridge) so CarPlay reports as iPod and emits track text. Then option 1's bridge
-   covers CarPlay too with no change. Blocked on getting modified firmware accepted by
-   the updater — out of scope in that repo.
-3. **Take metadata from the phone, not the head unit.** The ESP32 would get
-   title/artist/album over Bluetooth AVRCP as a controller, bypassing the head unit
-   entirely. Untested, and the interaction with an iPhone already running CarPlay
-   (wireless CarPlay itself uses Bluetooth to bootstrap) is the risk. Attractive because
-   it needs no firmware modification at all.
-
-Option 1 is the recommended sequencing: the DUET half is done, so build against B_CAN,
-prove the whole chain on a Bluetooth source, and CarPlay becomes a drop-in once either
-option 2 or 3 resolves.
+Hence the chosen plan: make CarPlay *report as CD or USB* upstream, and the metadata arrives on
+a path that already works. The deployment gate for modified firmware is tracked in the sibling
+repo.
 
 ## Still unknown on the DUET side
 

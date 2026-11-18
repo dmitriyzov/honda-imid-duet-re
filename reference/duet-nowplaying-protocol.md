@@ -18,6 +18,11 @@ Source captures (not in this repo — in the parent `CR-V Radio/` directory):
   (≈350 k sub-microsecond spikes, zero framed bytes at any glitch threshold). `CAN_H` in it
   *is* real 125 kbit/s B_CAN. Don't spend time re-decoding its DUET columns.
 
+**Provenance.** The two good captures were taken with **SL1**; `digital.csv`,
+`Good-duet-capture.csv` and `digital-1.csv` are earlier **SL2** attempts. That matches what the
+data shows — the SL2 files are the noisy/empty ones — so prefer SL1 for DUET work, and treat
+an SL2 capture as suspect until it decodes 100% clean.
+
 ## ⚠ Read this before decoding any capture
 
 These captures contain **single-sample spikes** — ~40 ns at 24 MS/s — that a UART decoder reads
@@ -41,14 +46,40 @@ mystery.
   the title on the next track change). DUET_CONT is a separate static ~12 V enable — not data,
   and not safe for a 5 V analyzer or a 3.3 V GPIO.
 
-## Framing (DLE / STX / ETX)
+## Framing (DLE / STX / ETX) — **length and opcode identified**
 ```
-10 02   <payload...>   10 03   <checksum>
-DLE STX                DLE ETX
+10 02   <len> <op> <data...>   10 03   <checksum>
+DLE STX                        DLE ETX
 ```
 - A `0x10` byte **inside the payload is byte-stuffed** as `10 10` (emit two 0x10; receiver
   collapses back to one). `10 02` and `10 03` are the only unescaped control sequences.
 - The checksum byte follows `10 03`.
+- **byte 0 = `len`**, the number of payload bytes *after* it — so `payload length == len + 1`.
+  **Verified on 134/134 frames**, every type, both directions, zero violations. What earlier
+  notes called the "fixed header" of a now-playing frame is really this: `46` is not a magic
+  number, it is 70 = the 71-byte payload minus the length byte itself.
+- **byte 1 = `op`**, the message opcode. A type is an (op, len) pair:
+
+| op | len | direction | what |
+|---|---|---|---|
+| `0x30` | 42 | HU → iMID | media status, ~1 s while playing |
+| `0x30` | 17 | HU → iMID | idle beacon, first frame of the ~5.15 s group |
+| `0x30` | 8 | HU → iMID | seen once entering the clock menu |
+| `0x32` | 12 | HU → iMID | source/state, in the beacon group |
+| `0x3a` | 6 | HU → iMID | **minute tick** |
+| `0x3b` | 4 | HU → iMID | in the beacon group; always `03 3b 00 00` |
+| `0x50` | 71 | HU → iMID | **now-playing text** (sub-type `03` at byte 2) |
+| `0x50` | 12 | HU → iMID | **clock set** (sub-type `12` at byte 2) |
+| `0x50` | 21 | HU → iMID | seen once entering the clock menu (sub-type `12`) |
+| `0x60` | 114 | HU → iMID | in the beacon group; all-zero body |
+| `0xd4` | 14 | **iMID → HU** | **power-up poll** (see the handshake below) |
+| `0xd7` | 9 | **iMID → HU** | report, once after the clock menu closed |
+
+  So `0x50` is one "display/info" opcode whose byte 2 selects text vs clock — the now-playing
+  and clock-set frames are two faces of the same message, which is worth knowing if you ever
+  need a field the captures don't show.
+  The iMID's two opcodes both have the high bit set where the HU's don't; with only two
+  samples, read that as a coincidence until something confirms it.
 
 ## Checksum
 ```
@@ -92,12 +123,42 @@ Clear Artist:             10 02  46 50 03 01 00 42 [00 x65]                     
 ```
 Check: XOR(`46 50 03 01 00 40 04 53 6f 6e 67 73 20 6f 66 20 50 6f 77 65 72`) = 0x40; 0x40^0x13 = **0x53** ✓
 
-## Reply channel (iMID → HU) = ACK — **Verified**
-The second DUET wire (iMID → HU) carries a single repeated byte **`0x06` (ASCII ACK)**: the
-iMID acknowledges each HU frame with one `0x06`. So the exchange is: **HU sends DLE/STX/ETX
-frame → iMID replies `0x06`.** The bridge *drives* the HU→iMID wire, so it is the sender; **it
-does not need to answer anything to keep the link alive.** Watching for `0x06` is still worth
-doing — it is the only evidence that the iMID is listening at all.
+## The link is symmetric, and there IS a handshake — **Verified**
+
+⚠ **This corrects an earlier claim in this file that "the bridge only sends; nothing must be
+answered."** That was read off a steady-state capture, where the iMID really does send nothing
+but `0x06`. The key-on capture shows the rest.
+
+Both wires carry framed messages, and **both sides ACK with a bare `0x06`** — one ACK per
+frame, exactly (66 HU frames ↔ 66 iMID ACKs in `great-duet-capture.csv`, with the ACK landing
+~1 ms after each frame ends).
+
+**Bring-up, from `key in, key on, adjust clock.csv`:**
+
+```
+ 7.785  iMID→HU   00                        line comes up (power-on garbage)
+10.877  iMID→HU   0d d4 07 00 04 30 c3 10 00 00 00 00 00 00
+10.889  HU→iMID   06                        head unit answers
+11.197  iMID→HU   0d d4 …                   again, ~320 ms later
+11.209  HU→iMID   06
+          … 5 polls in all, every ~320 ms …
+12.303  HU→iMID   10 30 …                   HU starts transmitting; polls stop
+12.317  iMID→HU   06                        roles now reversed
+```
+
+**The iMID is the initiator.** It polls with op `0xd4` every ~320 ms and only stops once the
+head unit has answered; the HU then begins its own traffic and the iMID switches to ACKing.
+The payload (`07 00 04 30 c3 10 00 …`) is identical in all five polls, so nothing in it is a
+nonce or a counter — a fixed ACK is very likely enough of a reply.
+
+**Bridge implication:** the bridge must **answer the iMID's frames with `0x06`**, at minimum
+during bring-up. `bridge/esp32-duet-tx/esp32-duet-tx.ino` does this. Whether the iMID will
+*also* accept now-playing without ever having been answered is untested — but there is no
+reason to find out the hard way, since replying costs one byte.
+
+The other iMID frame, op `0xd7` (`08 d7 00 00 05 00 00 00 00`), was sent once at t=33.5, about
+3.9 s after the clock-adjust session ended. Reads as a menu-exit or user-action report.
+**Inferred**, one sample.
 
 ---
 
@@ -105,29 +166,61 @@ doing — it is the only evidence that the iMID is listening at all.
 
 All HU→iMID, all DLE/STX/ETX, same 19,200 8N1, same checksum.
 
-## `29 30` status heartbeat — **Partly decoded**, 42-byte payload
+## `29 30` — media status, **not** a presence heartbeat — 42-byte payload
 ```
 29 30 03 00 01 00 00 05 ff ff ff <trk> ff f0 <sec> 00 00 00 12 00 71 34 ff ff
-00 00 00 00 00 00 00 ff ff 08 <xx> 41 40 42 00 <flg> <yy> <ctr>
- ^0                    ^11      ^14                 ^33 ^35..37  ^38
+00 00 00 00 00 00 00 ff ff 08 <bnd> 41 40 42 00 <chg> <xx> <ctr>
+ ^0                    ^11      ^14                 ^34 ^35..37   ^39 ^40 ^41
 ```
-- Cadence **~1.0 s** while the HU is connected (the earlier "~1.5 s" was measured off a
-  mis-decoded capture; successive timestamps are 10.934, 11.894, 12.894, 13.894 … ).
+⚠ **This frame is not the "HU present" signal, and it does not carry the clock.** Both of
+those were earlier guesses from the media capture alone; the key-on capture refutes them. See
+the idle beacon below.
+
+- Cadence **~1.0 s**, and **only while a source is playing**. In
+  `key in, key on, adjust clock.csv` — key in, key on, clock menu, no media — this frame
+  appears **zero times** in 35 s. In `great-duet-capture.csv` it runs 8.60 → 33.58 s, exactly
+  the span in which a CD was playing.
+- **No clock field.** The wall-clock minute rolled over (`0x41` → `0x42`) inside that span, at
+  t≈28.8. Across all 32 status frames, the only bytes that change at all are bytes 11, 14, 34,
+  39, 40 and 41 — and none of them moves at the rollover. The time goes out in the separate
+  op-`0x3a` minute frame instead.
 - **byte 11** = track index — steps 03 → 04 → 05 at each track change. **Verified.**
-- **byte 14** = elapsed seconds in the track — counts 00…08, resets to 00 at each change.
+- **byte 14** = elapsed seconds in the track — counts up, resets to 00 at each change.
   **Verified.**
+- **byte 34** = `0x0f` in the frame at a track boundary, `00` otherwise. **Verified.**
 - **bytes 35–37** = `41 40 42` — the now-playing **type codes this source offers**, i.e. the
-  heartbeat advertises Title/Album/Artist availability. **Inferred** (they are exactly the
-  three type bytes, in the order the fields are then sent).
-- **byte 38 bit 7** set in the frame ~80 ms *before* a track change, cleared in the next.
-  Reads as "change pending". **Inferred.**
-- byte 33 = `08` always; byte 34 = `0f` in the frame at a track boundary, `00` otherwise;
-  byte 41 drifts `f0`…`f3`/`ff`. Undecoded.
-- Its **continuous presence** is the de-facto **"HU present" signal**: the iMID defers its own
-  clock-adjust menu while it flows, which explains the two clock menus owners report (native
-  iMID "menu → adjust clock" read-only when the HU is present; HU "setup → adjust clock"
-  works). No explicit present-*bit* has been isolated; that needs a HU-unplugged diff.
-- **Open:** whether the bridge must emit this before the iMID will accept now-playing.
+  frame advertises Title/Album/Artist availability. **Inferred** (they are exactly the three
+  type bytes, in the order the fields are then sent). Constant in every frame.
+- **byte 39 bit 7** set in the frame ~80 ms *before* a track change, cleared in the next.
+  Reads as "change pending". **Inferred.** (An earlier note put this at byte 38 — off by one.)
+- byte 40 = `0x1d` for the first eight frames of the capture then `00` for the rest; byte 41
+  drifts `f0`…`f3`/`ff`. Undecoded.
+
+## The idle beacon — the actual "HU present" signal — **Verified**
+
+When **no source is playing**, the HU sends a group of five frames every **~5.15 s**:
+
+```
+10 30 …   (op 30, len 17)
+05 3a …   (op 3a, len 6)   <- the minute tick
+0b 32 …   (op 32, len 12)
+03 3b …   (op 3b, len 4)
+71 60 …   (op 60, len 114)
+```
+all inside ~40 ms, each ACKed by the iMID. Measured gaps: 5.166 s and 5.144 s.
+
+**The beacon and the media status are mutually exclusive.** In `great-duet-capture.csv` the
+beacon fires at t=5.08 (before playback), then not again until t=33.68 — a 28.6 s hole that is
+exactly the media-status span. In the clock capture, with no media, the beacon runs throughout
+and the status never appears. So the HU is always saying "I'm here", in one of two ways
+depending on whether something is playing.
+
+This is what makes the iMID defer its own clock-adjust menu (the two-menu behaviour owners
+report): the beacon carries the minute every ~5 s, so the HU is visibly the clock's owner.
+
+**Open:** whether the bridge must emit either of these before the iMID will accept
+now-playing. The beacon is the cheaper guess if it turns out to be needed — five fixed frames,
+only the minute varying.
 
 ## `0b 50 12 0a` clock-set — **minutes Verified, hour Inferred**
 Sent by the HU "setup → adjust clock" flow. 12-byte payload:
@@ -166,9 +259,12 @@ Sweeping across 12 → 1 in the same run also reveals the AM/PM handling.
 05 3a <flag> f3 <mm> 05        6-byte payload
             ^2    ^4
 ```
-- **byte 4 = minutes, BCD** — `0x34`, `0x41`, `0x42`, `0x55` across the captures, and it
-  stepped `0x41` → `0x42` mid-capture, ~20 s apart, in `great-duet-capture.csv`. It always
+- **byte 4 = minutes, BCD** — `0x34`, `0x41`, `0x42`, `0x55` across the captures. It always
   agrees with byte 10 of the clock-set frames. This is the HU announcing the wall-clock minute.
+- Sent **twice over**: once in every idle beacon group, *and* standalone at the instant the
+  minute rolls over. The `0x41` → `0x42` step in `great-duet-capture.csv` arrives at t=28.80 on
+  its own, mid-playback, with no beacon group around it — so a bridge that wants the iMID clock
+  right should send this frame once a minute regardless of what else it is doing.
 - byte 2 = `01` normally, goes `00` at the moment the clock-set flow starts. **Inferred** as an
   "authoritative / being edited" flag.
 - byte 3 = `f3` and byte 5 = `05` are constant in every capture. If the hour is anywhere in

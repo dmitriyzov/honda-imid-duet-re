@@ -10,6 +10,11 @@
 // solved upstream, use MODE_SERIAL to prove out the DUET side, or MODE_BCAN with a
 // Bluetooth/USB/CD source, which the head unit does describe on B_CAN.
 //
+// The link is SYMMETRIC: both sides send DLE/STX/ETX frames and both ACK with 0x06.
+// At power-up the iMID polls with an op-0xd4 frame every ~320 ms until it is answered, so
+// this sketch ACKs every complete frame the iMID sends. Do not remove that -- the captured
+// head unit answers those polls before it begins transmitting.
+//
 // Wiring: ESP32 TX pin -> iMID DUET_RX (A13). Common ground with the iMID.
 // DUET idles HIGH and the iMID's receiver is 5 V-tolerant TTL-ish, but LEVEL-SHIFT
 // 3.3 V -> 5 V if the iMID does not latch frames. NEVER connect DUET_CONT (A30): it
@@ -25,8 +30,11 @@
 static const int PIN_DUET_TX = 17;   // -> iMID DUET_RX
 static const int PIN_DUET_RX = 16;   // <- iMID DUET_TX (ACK, optional)
 
-#define SEND_HEARTBEAT 0  // UNTESTED: whether the iMID requires the HU's 29 30 frame
-                          // before it will accept now-playing. Try 0 first.
+#define SEND_HEARTBEAT 0  // UNTESTED: whether the iMID requires the HU's op-0x30 status
+                          // frame before it will accept now-playing. Try 0 first.
+                          // Note the captured HU sends op 0x30 (~1 s) only while a source
+                          // is PLAYING, and a 5-frame idle beacon group every ~5.15 s
+                          // otherwise -- the two are mutually exclusive.
 
 HardwareSerial Duet(2);
 
@@ -44,10 +52,48 @@ void setup() {
   Serial.println(F("DUET TX ready. Send: Title|Artist|Album"));
 }
 
-// Count the iMID's ACKs so you can tell whether it is listening at all.
-static unsigned long acks = 0;
-static void drain_acks() {
-  while (Duet.available()) if (Duet.read() == 0x06) acks++;
+// Read the iMID's wire: count its ACKs, and ACK its own frames back.
+// The iMID's power-up poll (op 0xd4) must be answered or the link may not come up.
+static unsigned long acks = 0, rx_frames = 0;
+
+static void service_rx() {
+  static uint8_t buf[128];
+  static size_t n = 0;
+  static bool in_frame = false, saw_dle = false;
+
+  while (Duet.available()) {
+    uint8_t b = Duet.read();
+
+    if (!in_frame) {
+      if (b == 0x06) { acks++; continue; }            // plain ACK from the iMID
+      if (saw_dle && b == DUET_STX) { in_frame = true; n = 0; saw_dle = false; continue; }
+      saw_dle = (b == DUET_DLE);
+      continue;
+    }
+
+    if (saw_dle) {                                     // previous byte was 0x10
+      saw_dle = false;
+      if (b == DUET_DLE) { if (n < sizeof buf) buf[n++] = DUET_DLE; continue; }  // unstuff
+      if (b == DUET_ETX) {                             // frame done; next byte is its checksum
+        unsigned long t0 = micros();                   // ~0.5 ms behind; don't spin forever
+        while (!Duet.available() && micros() - t0 < 3000) { }
+        if (!Duet.available()) { in_frame = false; n = 0; continue; }
+        uint8_t ck = Duet.read();
+        rx_frames++;
+        if (ck == duet_cksum(buf, n)) {
+          uint8_t ack = 0x06;                          // this is the handshake
+          duet_put(&ack, 1);
+        }
+        in_frame = false; n = 0;
+        continue;
+      }
+      in_frame = false; n = 0;                         // malformed -- resync
+      continue;
+    }
+
+    if (b == DUET_DLE) { saw_dle = true; continue; }
+    if (n < sizeof buf) buf[n++] = b; else { in_frame = false; n = 0; }
+  }
 }
 
 #if SEND_HEARTBEAT
@@ -66,7 +112,7 @@ static void send_heartbeat(uint8_t track, uint8_t elapsed) {
 #endif
 
 void loop() {
-  drain_acks();
+  service_rx();
 
 #if SEND_HEARTBEAT
   static unsigned long last_hb = 0;
@@ -84,8 +130,8 @@ void loop() {
       String artist = a < 0 ? ""   : line.substring(a + 1, b < 0 ? line.length() : b);
       String album  = b < 0 ? ""   : line.substring(b + 1);
       duet_send_track(title.c_str(), artist.c_str(), album.c_str(), dly);
-      Serial.printf("sent: %s / %s / %s   (acks so far: %lu)\n",
-                    title.c_str(), artist.c_str(), album.c_str(), acks);
+      Serial.printf("sent: %s / %s / %s   (iMID acks: %lu, iMID frames: %lu)\n",
+                    title.c_str(), artist.c_str(), album.c_str(), acks, rx_frames);
     }
   }
 #endif

@@ -7,11 +7,15 @@ Framing: DLE/STX/ETX  ->  10 02  <payload...>  10 03  <checksum>
          (a 0x10 inside the payload is byte-stuffed as 10 10)
 Checksum: 0x13 XOR (XOR of all payload bytes).
 
+Every payload is <len> <op> <data...> where len = the number of bytes after it
+(so len+1 == payload length -- holds for 134/134 captured frames) and op is the message
+opcode. op 0x50 = display/info (sub-type at byte 2: 0x03 now-playing text, 0x12 clock),
+op 0x30 = status, op 0x3a = minute tick, op 0xd4/0xd7 = iMID -> HU.
+
 Now-playing payload: 46 50 03 01 00 <type> 04 <ASCII text> <00 pad>, always 71 bytes.
          type 0x41=Title, 0x40=Album, 0x42=Artist (type with no 04/text = clear that field).
-Other HU->iMID frames: 29 30... = status heartbeat (~1s; track index, elapsed, field list),
-         0b 50 12 0a... = clock-set (HU "setup>adjust clock"), 05 3a... = minute tick.
-Reply wire (iMID->HU): single 0x06 (ACK) per frame.
+BOTH wires carry framed messages and BOTH sides ACK with 0x06. The iMID brings the link
+up by sending op 0xd4 every ~320 ms until the head unit answers.
 
 NOTE ON GLITCHES. These captures contain single-sample spikes (~40 ns at 24 MS/s) that
 look like UART start bits and shift the whole byte stream. They must be filtered or the
@@ -93,14 +97,19 @@ def checksum(payload):
 def bcd(b):
     return "%d%d" % (b >> 4, b & 0xf) if (b >> 4) < 10 and (b & 0xf) < 10 else "??(%02x)" % b
 
+# iMID -> HU opcodes, seen only in the key-on capture.
+RX_OPS = {0xd4: "POLL", 0xd7: "REPORT"}
+
 def classify(p):
+    if len(p) > 1 and p[1] in RX_OPS:
+        return "iMID:" + RX_OPS[p[1]], p[2:].hex(' ')
     if p[:5] == b'\x46\x50\x03\x01\x00' and len(p) > 5:
         typ = TYPE.get(p[5], "FIELD_%02x" % p[5])
         txt = p[7:].split(b'\x00')[0].decode('latin1') if len(p) > 7 and p[6] == 0x04 else ""
         return "NOWPLAYING", "%-6s=%r%s" % (typ, txt, "" if txt else " (clear)")
     if p[:4] == b'\x29\x30\x03\x00' and len(p) >= 42:
         return "STATUS", "track=%d elapsed=%ds fields=%s%s" % (
-            p[11], p[14], p[35:38].hex(' '), "  CHANGING" if p[38] & 0x80 else "")
+            p[11], p[14], p[35:38].hex(' '), "  CHANGING" if p[39] & 0x80 else "")
     if p[:4] == b'\x0b\x50\x12\x0a' and len(p) >= 12:
         f = p[6]
         return "CLOCK", "%s:%s  state=%02x [%s%s%s sel=%d]" % (
@@ -136,10 +145,14 @@ def main():
     if not frames:
         print("# no framed data on this channel -- probe not connected, or not a DUET line")
         return
+    nlen = sum(1 for _, c, _ in frames if c and c[0] + 1 == len(c))
+    if nlen != len(frames):
+        print("# WARNING: %d frames violate len == byte0 + 1" % (len(frames) - nlen))
     for ts, c, ck in frames:
         kind, desc = classify(c)
         ok = "ok" if ck == checksum(c) else "BAD(calc=%02x)" % checksum(c)
-        print("%8.3f  %-10s len=%-3d ck=%s  %s" % (ts, kind, len(c), ok, desc))
+        print("%8.3f  %-12s op=%02x len=%-3d ck=%s  %s"
+              % (ts, kind, c[1] if len(c) > 1 else 0, len(c), ok, desc))
         if raw: print("                                      %s" % c.hex(' '))
 
 if __name__ == "__main__":

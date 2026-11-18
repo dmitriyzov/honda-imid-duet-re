@@ -30,8 +30,10 @@ other there.
 |---|---|
 | DUET now-playing protocol | **DECODED & checksum-verified.** 19,200 8N1 idle-high, DLE/STX/ETX framing, ASCII payload, type byte (Title/Album/Artist), checksum `0x13 ^ xor(payload)` — [reference/duet-nowplaying-protocol.md](reference/duet-nowplaying-protocol.md) |
 | Which bus carries now-playing | **Verified by physical ablation.** It is **DUET** — unplugging GA-Net and both B_CAN wires leaves titles working; unplugging DUET_RX blanks the title on the next track change |
-| Reply channel (iMID→HU) | **Verified.** A single repeated `0x06` (ACK) per frame. The bridge only *sends*; nothing must be answered to keep the link alive |
-| `29 30` status heartbeat | **Partly decoded.** ~1.0 s cadence while the HU is connected; de-facto "HU present" signal (iMID defers its clock while it flows). Track index, elapsed seconds, offered-field list and a change-pending bit identified |
+| Frame structure | **Verified on 134/134 frames.** `10 02 <len> <op> <data> 10 03 <ck>`, where `len` = payload length − 1. Each type is an (op, len) pair; op `0x50` = display/info, byte 2 selects now-playing text vs clock |
+| Handshake | **Verified.** The link is *symmetric* — both sides send framed messages and both ACK with `0x06`. The **iMID is the initiator**: at power-up it polls with op `0xd4` every ~320 ms until the head unit answers, and only then does the HU transmit. **The bridge must answer `0x06`** — this corrects the earlier "nothing must be answered" |
+| `29 30` frame | **Partly decoded, and reclassified.** It is a **media status** (~1.0 s) sent *only while a source plays* — not a presence heartbeat, and it carries **no clock**. Track index, elapsed seconds, offered-field list and a change-pending bit identified |
+| "HU present" signal | **Verified.** A 5-frame **idle beacon group every ~5.15 s**, sent when nothing is playing and mutually exclusive with the media status. It carries the minute, which is why the iMID defers its own clock menu |
 | `0b 50 12 0a` clock-set frames | **Minutes decoded** (BCD, confirmed against a second frame type); **hour byte inferred only** — settled by one capture that *sweeps the hour*, not by a known-time capture |
 | DUET / iMID pinout | **Verified** from the Honda SM — [reference/duet-pinout.csv](reference/duet-pinout.csv) |
 | iMID internals | **Reported (9th-gen Accord), Inferred for CR-V.** JCI SH7761 / QNX / ETFS / Adobe Flash GUI; firmware obtainable via the HDS/HFL updater cache |
