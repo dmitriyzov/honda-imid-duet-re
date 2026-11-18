@@ -9,10 +9,10 @@ An index by what you're trying to do, not by what we happened to look at.
    type byte, the checksum, worked examples. This is the thing you implement.
 2. [01-duet-imid-bridge.md](01-duet-imid-bridge.md) — the bridge plan end to end: which
    wire, what else is on the bus, the handshake and ACK rules, the presence beacon, and the open
-   questions (clock value encoding, exact pad length).
+   questions (does the iMID need the HU's periodic traffic; the clock hour byte).
 3. [../bridge/README.md](../bridge/README.md) — the built transmit side (portable C99 +
-   ESP32 sketch) and, more important, the **metadata-source problem**: CarPlay does not put
-   track text on B_CAN. Read this before you buy parts.
+   ESP32 sketch), the wiring, and why the metadata comes in on the **CD/USB** path rather
+   than from CarPlay directly.
 4. [../tools/duet/duet_decode.py](../tools/duet/duet_decode.py) — feed it a Saleae CSV and
    it prints each frame decoded and checksum-checked. It **deglitches first**; an unfiltered
    decode of these captures is wrong in ways that look right.
