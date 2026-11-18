@@ -14,8 +14,16 @@ than anything CarPlay-specific, which is what the firmware work in the sibling
   Byte-for-byte identical to captured head-unit frames (checked by
   [`../tools/duet/duet_encode.py`](../tools/duet/duet_encode.py), 16/16 vectors).
 - [`esp32-duet-tx/esp32-duet-tx.ino`](esp32-duet-tx/esp32-duet-tx.ino) — flashable
-  ESP32 sketch. `MODE_SERIAL` lets you type `Title|Artist|Album` into the serial
-  monitor and watch the iMID; that is the bench test to run first.
+  ESP32 sketch, for the permanent in-car install.
+- [`../tools/duet/duet_send.py`](../tools/duet/duet_send.py) — **run this first.** It drives
+  the line from a laptop through a plain USB-TTL serial adapter, so no microcontroller is
+  needed to answer the open questions. Four stages, from text-only up to a full head-unit
+  imitation; the ACK responder runs in all of them.
+
+**You do not need an ESP32 to test.** DUET is ordinary 19,200 8N1 serial, so a $5 USB-TTL
+adapter plus `duet_send.py` does everything the sketch does, with a prompt instead of a
+firmware flash. The ESP32 only earns its place in the finished install, where the bridge has
+to run standalone in the car and read the head unit's bus for itself.
 
 ## Wiring
 

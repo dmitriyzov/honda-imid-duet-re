@@ -18,6 +18,9 @@ An index by what you're trying to do, not by what we happened to look at.
    decode of these captures is wrong in ways that look right.
 5. [../tools/duet/duet_encode.py](../tools/duet/duet_encode.py) — the inverse. Run it with no
    arguments and it self-tests against frames captured from the real head unit.
+6. [../tools/duet/duet_send.py](../tools/duet/duet_send.py) — actually drives the iMID, from a
+   laptop through a USB-TTL adapter. **No microcontroller needed to test**; this is the tool
+   that answers the remaining open questions.
 
 ## "I want to wire up a capture"
 

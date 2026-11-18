@@ -70,6 +70,40 @@ def minute_tick(mm):
     bcd = lambda v: ((v // 10) << 4) | (v % 10)
     return bytes([0x05, 0x3a, 0x01, 0xf3, bcd(mm), 0x05])
 
+# ---------------------------------------------------------------- other frame types
+# Each template below is a frame captured verbatim from the stock head unit; the
+# comment gives the capture timestamp. Only the named fields are substituted.
+
+SRC_CD   = 0x40      # op 0x32 byte 2 while the CD was the source
+SRC_IDLE = 0x30      # ... and outside that span
+
+def source_mode(mode=SRC_CD):
+    """op 0x32 -- the source/mode candidate. Send before the text it applies to."""
+    p = bytearray(bytes.fromhex("0b3230000000000000360000"))   # great-duet t=5.100
+    p[2] = mode
+    return bytes(p)
+
+def status(track=1, elapsed=0, fields=(0x41, 0x40, 0x42)):
+    """op 0x30 len 42 -- media status, ~1 s while a source plays.
+
+    Template is the steady-state frame at great-duet t=16.579 (no track-boundary
+    flags set). bytes 35-37 advertise the field types this source offers."""
+    p = bytearray(bytes.fromhex(
+        "2930030001000005ffffff03fff00800000012007134ffff"
+        "00000000000000ffff0800414042000000f2"))
+    p[11] = track & 0xff
+    p[14] = elapsed & 0xff
+    p[35:38] = bytes(fields)
+    return bytes(p)
+
+def beacon(mm=0, mode=SRC_IDLE):
+    """The 5-frame idle beacon group, in the order the HU sends it (~40 ms apart)."""
+    return [bytes.fromhex("10300000000000ffff0000000000000000"),   # t=5.078
+            minute_tick(mm),                                      # t=5.093
+            source_mode(mode),                                    # t=5.100
+            bytes.fromhex("033b0000"),                            # t=5.111
+            bytes.fromhex("7160000b0000ffff" + "00"*105 + "ff")]   # t=5.118
+
 # ---------------------------------------------------------------- self-test
 # Every vector below is a frame decoded from a real capture; the comment gives the
 # capture and timestamp. checksum bytes are as they appeared on the wire.
@@ -109,7 +143,13 @@ def selftest():
         print("FAIL over-long text not truncated to %d bytes" % NP_LEN); bad += 1
     if wrap(b'\x10\x11') != bytes([0x10,0x02,0x10,0x10,0x11,0x10,0x03, checksum(b'\x10\x11')]):
         print("FAIL 0x10 not byte-stuffed"); bad += 1
-    print("self-test: %d vectors, %d failures" % (len(VECTORS) + 3, bad))
+    # byte 0 of every payload is its length (len = payload length - 1): 134/134 captured frames
+    built = [nowplaying(TITLE, "x"), clock(3, 55), minute_tick(0), source_mode(),
+             status()] + beacon()
+    for b in built:
+        if b[0] + 1 != len(b):
+            print("FAIL len rule: byte0=%02x len=%d  %s" % (b[0], len(b), b[:4].hex(' '))); bad += 1
+    print("self-test: %d checks, %d failures" % (len(VECTORS) + 3 + len(built), bad))
     return bad
 
 def main():
