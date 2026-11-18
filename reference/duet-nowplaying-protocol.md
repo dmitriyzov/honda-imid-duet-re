@@ -272,13 +272,69 @@ Sweeping across 12 → 1 in the same run also reveals the AM/PM handling.
   the same hour (minutes 34 → 41/42 → 55, increasing), so a constant and an hour are
   indistinguishable here. The hour-sweep capture above resolves this too.
 
+## How the iMID knows the source (CD vs FM vs XM) — **one strong candidate, not confirmed**
+
+Every capture we have is CD-or-nothing, so no byte can be *proved* to be a source code. But one
+moves at exactly the right moments and nothing else does.
+
+**`op 0x32` byte 2** — the `0b 32 <xx> 00 00 00 00 00 00 36 00 00` frame in the beacon group:
+
+```
+ 5.100   0b 32 30 …      before playback
+ 8.629   now-playing clears  (Title, Album, Artist)
+ 8.771   0b 32 40 …      <-- changes here, between the clears and the text
+ 8.897   now-playing text    (Title, Album, Artist)
+         … 25 s of CD, three track changes, op 0x32 never sent again …
+33.580   status frame with the change-pending bit set
+33.703   0b 32 30 …      <-- changes back
+```
+
+It takes the value `0x40` for exactly the span the CD was the source, `0x30` outside it, and it
+is **not** re-sent at any of the three track changes — so it tracks the *source*, not the track
+and not the play position. The source announcement also arrives *before* the text it applies
+to, which is the order you would design.
+
+Read as a **source enum in the high nibble** (`3` → whatever preceded/followed the CD, `4` →
+CD), this predicts the other sources take `0x10`/`0x20`/`0x50`/`0x60`. That is a guess from two
+values.
+
+**The caveat that matters:** `0x30` is only "CD" by elimination if we know what the radio was
+actually on at t=5 s and t=33.7 s. If it was on FM, then `0x30` = FM and byte 2 is settled. If
+it was off/standby, then byte 2 might be a play-state (`0x40` = playing) rather than a source
+enum, and the source would live elsewhere. One sentence of recollection, or one FM→CD→XM
+capture, decides it.
+
+### The competing hypothesis — the iMID may not need a source code at all
+
+**bytes 35–37 of the status frame are `41 40 42`** — exactly the Title/Album/Artist type codes,
+which the HU then sends. That reads as the source *advertising which fields it offers*. If the
+iMID renders from the advertised field set rather than from an enum, then an FM source would
+advertise different type codes (station name, frequency, PTY) and the display would follow
+automatically. In that model there is no "mode byte" to find.
+
+Both hypotheses are checked by the same capture: **switch FM → CD → XM with a probe on
+DUET_RX.** Watch `op 0x32` byte 2, status bytes 35–37, and whether any new `op 0x50` type bytes
+appear beyond `0x40`/`0x41`/`0x42`.
+
+### What this means for masquerading as CD
+
+Favourably, the two hypotheses converge on the same recipe, so the bench test doesn't have to
+wait for the answer. To look like a CD source, send what the CD source sends:
+
+1. `0b 32 40 00 00 00 00 00 00 36 00 00` before the text,
+2. a status frame advertising `41 40 42`, and
+3. the three `op 0x50` text frames with types `0x41`/`0x40`/`0x42`.
+
+That is the entire observable behaviour of the CD source on this link — there is nothing else
+in the capture that distinguishes it.
+
 ## Undecoded frames
 Seen on the same wire, checksums all clean, payloads stable across captures:
 
 | Header | Len | Payload | Notes |
 |---|---|---|---|
 | `10 30` | 17 | `10 30 00 00 00 00 00 ff ff 00 …` | byte 15 goes `00`→`80` once at a source change |
-| `0b 32 30` / `0b 32 40` | 12 | `0b 32 <30\|40> 00 00 00 00 00 00 36 00 00` | byte 2 toggles 30/40 with source state; byte 9 = `36` constant in all captures (so *not* a clock field) |
+| `0b 32 30` / `0b 32 40` | 12 | `0b 32 <30\|40> 00 00 00 00 00 00 36 00 00` | byte 2 = the **source/mode candidate**, see above; byte 9 = `36` constant in all captures (so *not* a clock field) |
 | `03 3b` | 4 | `03 3b 00 00` | always identical |
 | `71 60` | 114 | `71 60 00 0b 00 00 ff ff 00 …` | all-zero body; a table/capability block? |
 | `07 30 12` | 8 | `07 30 12 00 00 00 00 00` | once, at the start of the clock flow |

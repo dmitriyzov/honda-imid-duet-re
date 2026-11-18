@@ -44,11 +44,25 @@ Hence the chosen plan: make CarPlay *report as CD or USB* upstream, and the meta
 a path that already works. The deployment gate for modified firmware is tracked in the sibling
 repo.
 
+## Looking like a CD source
+
+To be a CD as far as the iMID is concerned, send what the CD source sends — in this order:
+
+1. `0b 32 40 00 00 00 00 00 00 36 00 00` (the source/mode candidate) before any text,
+2. a status frame advertising `41 40 42` in bytes 35–37,
+3. the three text frames with types `0x41` Title / `0x40` Album / `0x42` Artist.
+
+Nothing else in the capture distinguishes the CD source on this link. The two competing
+theories of how the iMID picks a mode (an enum in `op 0x32` vs. the advertised field list)
+converge on this same recipe, so the bench test need not wait on settling them — see the
+source-code section of the protocol reference.
+
 ## Still unknown on the DUET side
 
 - Whether the iMID needs the `29 30` heartbeat before accepting now-playing
   (`SEND_HEARTBEAT` in the sketch — try `0` first, it may just work).
 - Whether the iMID needs the clear-then-populate burst or accepts a bare populated frame.
 - The clock-set hour byte — see the protocol reference.
+- Whether `op 0x32` byte 2 is a source enum or a play-state (one FM→CD→XM capture).
 
 All three are answered by one bench session with the sketch in `MODE_SERIAL`.

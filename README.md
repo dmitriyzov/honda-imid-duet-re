@@ -35,6 +35,7 @@ other there.
 | `29 30` frame | **Partly decoded, and reclassified.** It is a **media status** (~1.0 s) sent *only while a source plays* — not a presence heartbeat, and it carries **no clock**. Track index, elapsed seconds, offered-field list and a change-pending bit identified |
 | "HU present" signal | **Verified.** A 5-frame **idle beacon group every ~5.15 s**, sent when nothing is playing and mutually exclusive with the media status. It carries the minute, which is why the iMID defers its own clock menu |
 | `0b 50 12 0a` clock-set frames | **Minutes decoded** (BCD, confirmed against a second frame type); **hour byte inferred only** — settled by one capture that *sweeps the hour*, not by a known-time capture |
+| Source/mode byte (CD vs FM vs XM) | **One strong candidate, unconfirmed.** `op 0x32` byte 2 is `0x40` for exactly the CD span and `0x30` outside it, and is not re-sent at track changes. Whether it is a source enum or a play-state turns on what the radio was on before/after — or one FM→CD→XM capture. A competing reading: the iMID may render from the advertised field list (`41 40 42`) and need no mode byte |
 | DUET / iMID pinout | **Verified** from the Honda SM — [reference/duet-pinout.csv](reference/duet-pinout.csv) |
 | iMID internals | **Reported (9th-gen Accord), Inferred for CR-V.** JCI SH7761 / QNX / ETFS / Adobe Flash GUI; firmware obtainable via the HDS/HFL updater cache |
 | DUET payload length | **Solved.** Every now-playing payload is exactly **71 bytes** — 5 header + type + text tag + 64 bytes of zero-padded ASCII |
