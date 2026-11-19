@@ -202,7 +202,9 @@ the idle beacon below.
   digit — `f0 11` is 0:11. **Verified.** An earlier note called byte 14 "elapsed seconds" read
   as plain hex; the new capture disproves that, because the byte steps `09` → `10` and
   `0x19` → `0x20`, skipping `0x0a`–`0x0f`. It resets to `f0 00` at each track change.
-- **byte 34** = `0x0f` in the frame at a track boundary, `00` otherwise. **Verified.**
+- **byte 34** = `0x0f` in the first 2–3 frames of a new track — i.e. while the text for it has
+  not been sent yet — and `00` once populated. **Verified** (fires at the source coming up and
+  at every track change, in both CD captures).
 - **bytes 35–37** = `41 40 42` — the now-playing **type codes this source offers**, i.e. the
   frame advertises Title/Album/Artist availability. **Inferred** (they are exactly the three
   type bytes, in the order the fields are then sent). Constant in every frame.
@@ -235,8 +237,17 @@ exactly the media-status span. `iMid, cd, fm, clock.csv` repeats the pattern wit
 throughout and the status never appears. So the HU is always saying "I'm here", in one of two ways
 depending on whether something is playing.
 
-This is what makes the iMID defer its own clock-adjust menu (the two-menu behaviour owners
-report): the beacon carries the minute every ~5 s, so the HU is visibly the clock's owner.
+**The stock HU advertises the time in every beacon; the HDCC never does.** Measured: in all
+three stock captures the `op 0x3a` tick lands **+0.014 s** after the group's `10 30`, every
+time. In the HDCC capture, 8 beacon groups went out containing **zero** `op 0x3a`; the HDCC
+sends it only when the time changes.
+
+That difference is very likely what decides who owns the clock — it would explain the two-menu
+behaviour owners report, and it fits this capture, where the iMID offered its own clock menu and
+had received **no time at all** when the user opened it (first beacon t=30.4, first `op 0x3a`
+t=41.8, menu entered ~t=30–38). **But the causal link is Inferred, not Verified** — nothing here
+proves the iMID gates its menu on `op 0x3a` rather than on something else. The test is free once
+the bridge is transmitting: send the beacon with and without the tick and watch the menu.
 
 **Mostly answered by the HDCC capture.** A shipping Metra HDCC-01 holds the link with just
 **two** of these five frames — `10 30` and `71 60`, every ~5 s — and the iMID is happy. See the
