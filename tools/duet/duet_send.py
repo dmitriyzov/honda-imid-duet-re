@@ -2,33 +2,49 @@
 """
 Drive a 2012-14 iMID's DUET line from a laptop through a USB-TTL serial adapter.
 
-No microcontroller needed. This is the bench tool for answering, in order:
+No microcontroller needed. Modes, in the order to try them:
 
-  stage 1  text only          -- does the iMID display text with no other traffic?
-  stage 2  + source/mode      -- ... if not, does op 0x32 = 0x40 (CD) unlock it?
-  stage 3  + media status      -- ... if not, does the ~1 s op 0x30 status unlock it?
-  stage 4  + idle beacon      -- ... if not, does the ~5.15 s beacon group unlock it?
+  --mode hdcc   the two keep-alive frames every 4.992 s and NOTHING else.
+                This is a byte-exact replica of what a Metra HDCC-01 sends, which is
+                known to bring a real iMID up. START HERE: if the iMID does not begin
+                ACKing within a few seconds, the problem is wiring, grounding or logic
+                level -- not the protocol. Nothing else is worth trying until this works.
+  --mode text   hdcc + the three now-playing text frames when you type a track.
+  --mode disc   text + the disc-indicator frame in each cycle.
+  --mode full   disc + the ~1 s CD status frame. Closest imitation of the stock radio.
 
-Every stage also runs the ACK responder. It is not strictly required -- the Metra HDCC
-never answers the iMID's poll and the iMID works regardless -- but answering stops the
-iMID polling in bursts forever, which keeps the capture readable.
+Two independent switches, for the experiment that decides who owns the clock:
+
+  --time        also send the time message (hour/minute/AM-PM) in every cycle, as the
+                stock radio does. The HDCC does not.
+  --no-ack      do not answer the iMID's messages. The HDCC never answers.
+
+Run --mode text four times, toggling those two, and check the iMID's "adjust clock"
+menu each time. The two mixed combinations say which switch locks the clock:
+
+    --time? --no-ack? | clock editable means ...
+    no      yes       | (baseline: what the HDCC does)
+    no      no        | locked -> ACKing is the lever
+    yes     yes       | locked -> the time message is the lever
 
   python3 -I duet_send.py --list
-  python3 -I duet_send.py --port /dev/tty.usbserial-1234 --stage 1
-  python3 -I duet_send.py --dry-run --stage 4          # print the bytes, send nothing
+  python3 -I duet_send.py --port /dev/tty.usbserial-1234 --mode hdcc
+  python3 -I duet_send.py --port /dev/tty.usbserial-1234 --mode text
+  python3 -I duet_send.py --dry-run --mode full --time      # print bytes, send nothing
 
-Then type metadata at the prompt and watch the display:
+In a text mode, type at the prompt and watch the display:
 
   Gnosis|Imperial Age|Songs of Power        title|artist|album
   <empty line>                              re-send the last one
   .                                         clear all three fields
 
 WIRING -- read bridge/README.md first.
-  adapter TX  -> iMID DUET_RX (A13)      adapter GND -> iMID GND (required)
+  adapter TX  -> iMID DUET_RX (A13)      adapter GND -> iMID GND / SH_DUET (required)
   adapter RX  <- iMID DUET_TX (A29)      never touch DUET_CONT (A30): static ~12 V
-Measure the idle voltage on the HU's DUET_TX before driving the line, and match it
-(most adapters jumper 3.3/5 V). Disconnect the stock head unit's DUET_TX from the
-line first -- two drivers on one wire fight.
+
+The iMID will not say a word unless DUET_CONT (A30) is energised -- with no head unit
+and no HDCC it never even powers its transmitter. So leave the car's DUET_CONT intact,
+and make sure nothing else is driving A13 at the same time as the adapter.
 
 Full protocol: reference/duet-nowplaying-protocol.md
 """
@@ -38,21 +54,35 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import duet_encode as E
 
 BAUD = 19200
+HDCC_PERIOD = 4.992      # measured, and rock-steady in both HDCC captures
+HDCC_PAIR_GAP = 0.200    # the HDCC spaces its two keep-alives this far apart
+MODES = ("hdcc", "text", "disc", "full")
+
 
 class Link:
-    """Sends framed messages; ACKs whatever the iMID sends; counts both."""
+    """Sends framed messages, optionally ACKs what the iMID sends, counts both.
 
-    def __init__(self, ser, log=print):
-        self.ser, self.log = ser, log
+    All writes go through one lock. Without it the ACK responder can drop its 0x06
+    into the middle of a frame the sender thread is writing, the iMID rejects the
+    corrupted frame, and the result looks like "the iMID ignores my frames".
+    """
+
+    def __init__(self, ser, do_ack=True, log=print):
+        self.ser, self.do_ack, self.log = ser, do_ack, log
         self.acks = self.rx_frames = self.rx_bad = 0
         self.stop = threading.Event()
+        self.wlock = threading.Lock()
+
+    def _write(self, data):
+        with self.wlock:
+            self.ser.write(data)
+            self.ser.flush()
 
     def send(self, payload):
-        self.ser.write(E.wrap(payload))
-        self.ser.flush()
+        self._write(E.wrap(payload))
 
     def ack_loop(self):
-        """Parse the iMID's wire. Reply 0x06 to each well-formed frame."""
+        """Parse the iMID's wire; reply 0x06 to each well-formed frame unless --no-ack."""
         buf = bytearray(); in_frame = False; saw_dle = False
         while not self.stop.is_set():
             b = self.ser.read(1)
@@ -73,9 +103,13 @@ class Link:
                 if b == E.ETX:
                     ck = self.ser.read(1)
                     self.rx_frames += 1
-                    if ck and ck[0] == E.checksum(buf):
-                        self.ser.write(b'\x06'); self.ser.flush()
-                        self.log("  iMID -> %s  (ACKed)" % bytes(buf[:8]).hex(' '))
+                    good = ck and ck[0] == E.checksum(buf)
+                    if good and self.do_ack:
+                        self._write(b'\x06')
+                    if good:
+                        self.log("  iMID -> %s%s"
+                                 % (bytes(buf[:9]).hex(' '),
+                                    "  (ACKed)" if self.do_ack else "  (not ACKed)"))
                     else:
                         self.rx_bad += 1
                     in_frame = False; buf.clear(); continue
@@ -95,29 +129,44 @@ class DryRun:
     def read(self, n): time.sleep(0.05); return b''
 
 
-def periodic(link, stage, state):
-    """Stage 3 sends the ~1 s media status; stage 4 adds the ~5.15 s beacon group."""
-    last_status = last_beacon = 0.0
+def cycle_frames(mode, send_time, state):
+    """One keep-alive cycle, in the order the head unit sends things."""
+    out = [E.beacon()[0]]                                  # 10 30  keep-alive 1
+    if send_time:
+        t = time.localtime()
+        out.append(E.clock_tick((t.tm_hour % 12) or 12, t.tm_min, pm=t.tm_hour >= 12))
+    if mode in ("disc", "full"):
+        out.append(E.source_mode(E.SRC_CD))                # disc indicator
+    out.append((None, HDCC_PAIR_GAP))                      # the HDCC's 200 ms gap
+    out.append(E.beacon()[4])                              # 71 60  keep-alive 2
+    return out
+
+
+def periodic(link, mode, send_time, state):
+    last_cycle = last_status = 0.0
     while not link.stop.is_set():
         now = time.monotonic()
-        if stage >= 3 and now - last_status >= 1.0:
+        if now - last_cycle >= HDCC_PERIOD:
+            last_cycle = now
+            for item in cycle_frames(mode, send_time, state):
+                if link.stop.is_set():
+                    break
+                if isinstance(item, tuple):
+                    time.sleep(item[1])
+                else:
+                    link.send(item); time.sleep(0.012)
+        if mode == "full" and now - last_status >= 1.0:
             last_status = now
             link.send(E.status(track=state['track'], elapsed=state['elapsed']))
-            state['elapsed'] = (state['elapsed'] + 1) % 100
-        if stage >= 4 and now - last_beacon >= 5.15:
-            last_beacon = now
-            t = time.localtime()
-            for p in E.beacon(hh=(t.tm_hour % 12) or 12, mm=t.tm_min,
-                              pm=t.tm_hour >= 12, mode=E.SRC_CD):
-                link.send(p); time.sleep(0.010)
-        time.sleep(0.05)
+            state['elapsed'] += 1
+        time.sleep(0.02)
 
 
-def send_track(link, stage, state, title, artist, album):
-    if stage >= 2:
+def send_track(link, mode, state, title, artist, album):
+    if mode in ("disc", "full"):
         link.send(E.source_mode(E.SRC_CD))       # announce the source first
         time.sleep(0.045)
-    if stage >= 3:
+    if mode == "full":
         link.send(E.status(track=state['track'], elapsed=0))
         time.sleep(0.030)
     for p in E.track(title, artist, album):      # 3 clears, then 3 populated
@@ -128,10 +177,14 @@ def send_track(link, stage, state, title, artist, album):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Send DUET now-playing frames to a 2012-14 iMID.")
+    ap = argparse.ArgumentParser(description="Send DUET frames to a 2012-14 iMID.")
     ap.add_argument("--port", help="serial device, e.g. /dev/tty.usbserial-1234")
-    ap.add_argument("--stage", type=int, default=1, choices=(1, 2, 3, 4),
-                    help="how much of the head unit's behaviour to imitate (default 1)")
+    ap.add_argument("--mode", default="hdcc", choices=MODES,
+                    help="how much of the head unit to imitate (default hdcc)")
+    ap.add_argument("--time", action="store_true",
+                    help="also send the time message each cycle (the stock radio does)")
+    ap.add_argument("--no-ack", action="store_true",
+                    help="never answer the iMID (the HDCC never does)")
     ap.add_argument("--list", action="store_true", help="list serial ports and exit")
     ap.add_argument("--dry-run", action="store_true", help="print frames instead of sending")
     a = ap.parse_args()
@@ -141,9 +194,8 @@ def main():
             from serial.tools import list_ports
         except ImportError:
             sys.exit("pyserial not installed:  python3 -m pip install pyserial")
-        ports = list(list_ports.comports())
-        print("\n".join("%-28s %s" % (p.device, p.description) for p in ports)
-              or "no serial ports found")
+        print("\n".join("%-28s %s" % (p.device, p.description)
+                        for p in list_ports.comports()) or "no serial ports found")
         return
 
     if a.dry_run:
@@ -157,38 +209,52 @@ def main():
             sys.exit("pyserial not installed:  python3 -m pip install pyserial")
         ser = serial.Serial(a.port, BAUD, bytesize=8, parity='N', stopbits=1, timeout=0.1)
 
-    link = Link(ser)
+    link = Link(ser, do_ack=not a.no_ack)
     state = {'track': 1, 'elapsed': 0}
     threading.Thread(target=link.ack_loop, daemon=True).start()
-    threading.Thread(target=periodic, args=(link, a.stage, state), daemon=True).start()
+    threading.Thread(target=periodic, args=(link, a.mode, a.time, state), daemon=True).start()
 
-    print(__doc__.split("WIRING")[0].strip())
-    print("\nstage %d. Type  title|artist|album  (empty = resend, '.' = clear, Ctrl-C = quit)"
-          % a.stage)
-    last = ("Gnosis", "Imperial Age", "Songs of Power")
-    try:
-        while True:
-            try:
-                line = input("duet> ").strip()
-            except EOFError:
-                break
-            if line == ".":
-                last = ("", "", "")
-            elif line:
-                f = (line.split("|") + ["", ""])[:3]
-                last = (f[0].strip(), f[1].strip(), f[2].strip())
-            send_track(link, a.stage, state, *last)
-            print("  sent %r / %r / %r   iMID: %d acks, %d frames (%d bad)"
-                  % (last + (link.acks, link.rx_frames, link.rx_bad)))
-    except KeyboardInterrupt:
-        pass
-    finally:
-        link.stop.set()
-        print("\niMID sent %d ACKs and %d frames (%d with bad checksums)."
-              % (link.acks, link.rx_frames, link.rx_bad))
-        if link.acks == 0 and link.rx_frames == 0 and not a.dry_run:
-            print("Nothing came back at all -- check the RX wire, the ground, and that the\n"
-                  "stock head unit is disconnected from the line.")
+    print("mode=%s  time-message=%s  ack=%s"
+          % (a.mode, "yes" if a.time else "no", "no" if a.no_ack else "yes"))
+    if a.mode == "hdcc":
+        print("\nHDCC replica: keep-alives only, every %.3f s. Nothing to type.\n"
+              "Watch for 'iMID ->' lines. If none appear within ~10 s, stop and check\n"
+              "wiring, ground and logic level before trying anything else.\n"
+              "Ctrl-C to quit." % HDCC_PERIOD)
+        try:
+            while True:
+                time.sleep(1.0)
+        except KeyboardInterrupt:
+            pass
+    else:
+        print("\nType  title|artist|album   (empty = resend, '.' = clear, Ctrl-C = quit)")
+        last = ("Gnosis", "Imperial Age", "Songs of Power")
+        try:
+            while True:
+                try:
+                    line = input("duet> ").strip()
+                except EOFError:
+                    break
+                if line == ".":
+                    last = ("", "", "")
+                elif line:
+                    f = (line.split("|") + ["", ""])[:3]
+                    last = (f[0].strip(), f[1].strip(), f[2].strip())
+                send_track(link, a.mode, state, *last)
+                print("  sent %r / %r / %r   iMID: %d acks, %d frames (%d bad)"
+                      % (last + (link.acks, link.rx_frames, link.rx_bad)))
+        except KeyboardInterrupt:
+            pass
+
+    link.stop.set()
+    print("\niMID sent %d ACKs and %d frames (%d with bad checksums)."
+          % (link.acks, link.rx_frames, link.rx_bad))
+    if link.acks == 0 and link.rx_frames == 0 and not a.dry_run:
+        print("Nothing came back at all. In order of likelihood:\n"
+              "  1. DUET_CONT (A30) not energised -- the iMID stays mute, see bridge/README.md\n"
+              "  2. RX wire or ground not connected\n"
+              "  3. logic level mismatch (measure A29's idle voltage: 3.3 V or 5 V?)\n"
+              "  4. something else still driving A13")
 
 
 if __name__ == "__main__":

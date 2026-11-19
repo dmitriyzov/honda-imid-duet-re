@@ -17,7 +17,8 @@ than anything CarPlay-specific, which is what the firmware work in the sibling
   ESP32 sketch, for the permanent in-car install.
 - [`../tools/duet/duet_send.py`](../tools/duet/duet_send.py) — **run this first.** It drives
   the line from a laptop through a plain USB-TTL serial adapter, so no microcontroller is
-  needed to answer the open questions. Four stages, from text-only up to a full head-unit
+  needed to answer the open questions. Four modes, from an exact HDCC replica up to a
+  full head-unit
   imitation; the ACK responder runs in all of them.
 
 **You do not need an ESP32 to test.** DUET is ordinary 19,200 8N1 serial, so a $5 USB-TTL
@@ -66,6 +67,23 @@ concerned, speak the disc family — in this order:
 Nothing else distinguishes the CD source on this link, and there is no tuner field that has to
 be suppressed — simply never sending `op 0x51`/`op 0xdf` is enough. The encoder already emits
 exactly this. See the source section of the protocol reference for the evidence.
+
+## The test session, in order
+
+1. **Before touching anything**, with the key on, put a multimeter on the stock radio's
+   `DUET_TX` and read the idle voltage (DUET idles high, so it is ~3.3 V or ~5 V). Set the
+   adapter to match, and add the divider on RX if it reads 5 V.
+2. Wire TX → `A13`, RX → `A29`, GND → `SH_DUET`/chassis. **Leave `DUET_CONT` (A30) alone** — it
+   must stay energised or the iMID will not say a word — and make sure nothing else is driving
+   `A13` at the same time as the adapter.
+3. `--mode hdcc`. This is a byte-exact replica of a shipping product, so it *must* work. The
+   iMID should start ACKing within a few seconds. **If it does not, stop** — the problem is
+   wiring, grounding or logic level, and no amount of protocol work will fix it.
+4. `--mode text`, and type a track. This answers the last real question: does now-playing text
+   need anything beyond the two keep-alives?
+5. If text does not appear, escalate: `--mode disc`, then `--mode full`.
+6. Once text works, run `--mode text` four times toggling `--time` and `--no-ack` to find which
+   lever controls the clock (see below).
 
 ## What a real product gets away with
 
@@ -141,5 +159,5 @@ The jumper is the part that matters, and it is easy to buy the wrong board:
 
 **Measure first.** Key on, multimeter on the stock HU's `DUET_TX`: DUET idles high, so it reads
 ~3.3 V or ~5 V. At 3.3 V a plain CP2102 is fine as-is. At 5 V, use the FTDI board or add the
-divider — and treat "stage 1 shows nothing" as possibly a level problem rather than a protocol
+divider — and treat "`--mode hdcc` shows nothing" as a level or wiring problem, not a protocol
 one.
