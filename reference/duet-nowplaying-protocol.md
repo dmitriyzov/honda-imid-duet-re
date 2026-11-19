@@ -534,7 +534,18 @@ sources use entirely different, non-overlapping frame sets:
 
 Note `0x03` is **not** "disc" — it covers a CD *and* a USB mass-storage volume, told apart by the
 manifest and by the `op 0x32` beacon (`0x40` only for a real disc). On the head unit all of
-`USB` / `Bluetooth` / `iPod` are reached with the same **AUX** button.
+`USB` / `Bluetooth` / `iPod` are reached with the same **AUX** button, and there is a single
+physical USB port.
+
+**USB (`0x03`/`46 45 47`) and iPod (`0x06`) are not the same mode**, though they share that port.
+In `… switching songs.csv` the iPhone was attached throughout, and the AUX cycle still produced
+*both*: USB held for ~3.5 s and again ~8.6 s with every text field empty, before iPod came up
+populated. Two persistent states in one cycle with one device attached, with different selector,
+frame length, manifest, field numbering and text encoding. What the device does determine is which
+of the two has **content** — an iPhone is not mass storage, so USB mode is simply blank.
+*Open:* whether the HU's menu always lists both entries or only the one matching the attached
+device. A capture with a working flash drive would settle it (and would finally catch USB mode
+carrying text).
 
 The original disc/tuner pair comes with a
 different payload length and layout, so the iMID dispatches on it. The moment the user pressed
@@ -605,11 +616,25 @@ out "Latin-1 with an odd pad" and any single-byte codepage: the field is genuine
 
 **The iMID renders it correctly.** Confirmed visually on the car 2026-11-19: `∞` appears next to
 `DNA`, and `Giolì` shows with its accent exactly as on the phone. So UTF-16BE is a real capability
-of the panel, not just something the head unit happens to transmit — the font covers at least
-Latin-1 accents and U+221E. **Cyrillic is still untested.**
+of the panel, not just something the head unit happens to transmit.
+
+**Cyrillic works too — settled 2026-11-19** with `Russian songs.csv` (151 frames, 151 checksum-OK),
+and the user confirms the iMID displayed it the same way the iPhone does:
+
+| field | text | note |
+|---|---|---|
+| Title | `Фантастика` | `04 24 04 30 04 3d …` — Russian, `и` = U+0438 |
+| Artist | `Ева Польна` | |
+| Title | `Зоряний пісок` | **Ukrainian** — `пісок` carries **U+0456**, the Byelorussian-Ukrainian `і`, not U+0438 |
+| Artist | `Remy Lights` | |
+
+So the panel font covers Latin-1 accents, U+221E, and the Cyrillic block including
+Ukrainian-specific letters. No transliteration or substitution is happening anywhere on the path.
 
 Practical limit: 64 payload bytes = **32 characters** in this family, against 64 in the disc
-family.
+family — and this is **observed, not just arithmetic**. In the same capture the album
+`Je Te Laisserai Des Mots - Single` arrived as `Je Te Laisserai Des Mots - Singl`: cut at exactly
+32 characters. Budget for it when emulating iPod; long album/title strings will lose their tails.
 
 ## iPod status frame — `op 0x30`, len 32, `1f 30 06`
 
