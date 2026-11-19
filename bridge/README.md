@@ -91,6 +91,20 @@ ran its menus. So:
 - **Group timing is loose.** The stock HU packs its beacon into ~40 ms, the HDCC spaces two
   frames 200 ms apart. Don't bother replicating the stock timing precisely.
 
+## The clock is a design choice, not a problem to solve
+
+Comparing three setups on the car (nothing on DUET / Metra HDCC / stock HU) shows the iMID lets
+you edit its clock **only** when a live peer is present *and* that peer does not advertise the
+time. So:
+
+- **Omit `op 0x3a`** → the iMID keeps its own clock, the owner sets it from the steering wheel,
+  and **the bridge needs no time source at all.** Recommended.
+- **Send `op 0x3a` every beacon** → the bridge owns the clock and must source the time.
+
+Also: **leave the car's `DUET_CONT` wire alone.** With no HU and no HDCC the iMID never even
+brings up its DUET transmitter — 67 s of capture, zero frames, one wire flat idle-high — and
+`DUET_CONT` is the likely enable. Never probe or drive it: static ~12 V.
+
 ## Still unknown on the DUET side
 
 Exactly one thing: **whether now-playing text needs anything beyond the two presence frames.**

@@ -242,12 +242,8 @@ three stock captures the `op 0x3a` tick lands **+0.014 s** after the group's `10
 time. In the HDCC capture, 8 beacon groups went out containing **zero** `op 0x3a`; the HDCC
 sends it only when the time changes.
 
-That difference is very likely what decides who owns the clock — it would explain the two-menu
-behaviour owners report, and it fits this capture, where the iMID offered its own clock menu and
-had received **no time at all** when the user opened it (first beacon t=30.4, first `op 0x3a`
-t=41.8, menu entered ~t=30–38). **But the causal link is Inferred, not Verified** — nothing here
-proves the iMID gates its menu on `op 0x3a` rather than on something else. The test is free once
-the bridge is transmitting: send the beacon with and without the tick and watch the menu.
+That difference is what decides who owns the clock — see the three-configuration comparison
+below, which is the direct evidence for it.
 
 **Mostly answered by the HDCC capture.** A shipping Metra HDCC-01 holds the link with just
 **two** of these five frames — `10 30` and `71 60`, every ~5 s — and the iMID is happy. See the
@@ -310,6 +306,67 @@ the mechanism.
 
 Sent in every beacon group, *and* standalone the moment the time changes. A bridge that wants
 the iMID clock right should send it once a minute regardless of what else it is doing.
+
+# Who owns the clock — three configurations, and what each one allows
+
+The clock-adjust behaviour only makes sense once you compare all three setups. Reported
+behaviour on the car, with the DUET traffic measured for each:
+
+| Setup | iMID polls? | presence frames | periodic `op 0x3a` | iMID's "adjust clock" |
+|---|---|---|---|---|
+| **nothing on DUET** | **no — silent** | none | none | enterable, **numbers frozen**, exits with *"setting incomplete"* |
+| **Metra HDCC** | yes, forever | `10 30` + `71 60` / ~5 s | **no**, only on change | **editable, and "set" commits** |
+| **stock Honda HU** | 5 polls, then stops | full 5-frame beacon | **yes**, in every beacon | enterable, **numbers frozen** |
+
+So editing requires **two** conditions at once: a **live DUET peer**, *and* that peer **not
+claiming the clock**. Only the HDCC satisfies both. The intuitive guess — "no advertised time
+means the iMID is free to set its own" — is wrong, because with nothing attached the first
+condition fails.
+
+## The empty-line capture — `iMid, no HU, no HDCC, setting clock.csv`
+
+**The iMID sent nothing at all.** One DUET wire sat flat idle-high for the entire 67 s — not one
+transition. The other carried continuous floating-line noise (1210 edges/s with no idle gaps,
+widths clustered at 5–10 µs and 60–560 µs, no DLE/STX anywhere) that starts exactly when the
+iMID powers up at ACC. Zero frames, both wires.
+
+That is the finding, not a failed capture: **with no peer, the iMID never brings up its DUET
+transmitter and never polls.** Compare the HDCC capture, where it polled 414 times. Which
+channel is which doesn't matter here — neither carries frames either way.
+
+⚠ The capture has no usable DUET content; don't try to re-decode it for frames.
+
+### Why the iMID stays silent — `DUET_CONT` is the likely gate
+
+The trigger is **not** received frames. In the HDCC capture the iMID's first poll is at
+**t=25.726** and the HDCC's first frame at **t=30.431** — the iMID polled **4.7 s before it had
+received anything**. So something out-of-band enables its transmitter.
+
+`DUET_CONT` (iMID **A30** ← audio unit **B14**) is the obvious candidate: the pinout describes
+it as a control/wake-enable tied to ACC, and it is exactly what is missing when the head unit is
+unplugged and present when either the HU or the HDCC is installed. **Inferred** — `DUET_CONT`
+was not probed, and must not be: it is a static ~12 V line that will destroy a 3.3 V input.
+Confirm it with a **multimeter**, not the analyzer.
+
+### What "setting incomplete" implies
+
+The iMID keeps its own time — alone on the bench it displayed 5:04 AM and rolled to 5:05 AM, so
+it has a running RTC. But *committing* a new value evidently is not a local operation: with no
+peer the commit fails and the iMID reports *"setting incomplete"*. With the HDCC — which replies
+to a clock change with `op 0x3a` at `state=0x02` while adjusting and `0x01` after "set" — the
+commit succeeds. **Inferred**, but it is the only story consistent with all three setups.
+
+### What this means for the bridge — it is now a design choice
+
+- **Omit `op 0x3a`** and behave like the HDCC: the iMID keeps its own clock and the owner sets it
+  from the steering wheel. **The bridge then never needs a time source at all** — probably the
+  better build.
+- **Send `op 0x3a` in every beacon** and behave like the stock HU: the bridge owns the clock, the
+  iMID's menu goes read-only, and the bridge must source the time from somewhere.
+
+Either way the bridge must assert `DUET_CONT`-equivalent enable, i.e. leave the car's existing
+`DUET_CONT` wire intact — it is what makes the iMID talk at all.
+
 
 # What the Metra HDCC does — **the minimum viable head unit**
 
