@@ -72,7 +72,113 @@ exactly this. See the source section of the protocol reference for the evidence.
 
 1. **Before touching anything**, with the key on, put a multimeter on the stock radio's
    `DUET_TX` and read the idle voltage (DUET idles high, so it is ~3.3 V or ~5 V). Set the
-   adapter to match, and add the divider on RX if it reads 5 V.
+   adapter's jumper to match. No divider is needed with the FT232RL board.
+2. Wire TX → `A13`, RX → `A29`, GND → `SH_DUET`/chassis. **Leave `DUET_CONT` (A30) alone** — it
+   must stay energised or the iMID will not say a word — and make sure nothing else is driving
+   `A13` at the same time as the adapter.
+3. `--mode hdcc`. This is a byte-exact replica of a shipping product, so it *must* work. The
+   iMID should start ACKing within a few seconds. **If it does not, stop** — the problem is
+   wiring, grounding or logic level, and no amount of protocol work will fix it.
+4. `--mode text`, and type a track. This answers the last real question: does now-playing text
+   need anything beyond the two keep-alives?
+5. If text does not appear, escalate: `--mode disc`, then `--mode full`.
+6. Once text works, run `--mode text` four times toggling `--time` and `--no-ack` to find which
+   lever controls the clock (see below).
+
+## What a real product gets away with
+
+The best evidence for how little the bridge has to do comes from capturing a **Metra HDCC-01**
+with the stock head unit unplugged. In 67 seconds it sent **20 frames, of three types**:
+
+| Frame | Len | Cadence | Content |
+|---|---|---|---|
+| `10 30 00 00 00 00 00 ff ff 00 …` | 17 | every ~4.99 s | fixed |
+| `71 60 00 0b 00 00 ff ff 00 …` | 114 | ~200 ms later | fixed |
+| `05 3a <state> <hh> <mm> <ap>` | 6 | on time change | the clock |
+
+No status frame, no disc indicator, no `0x06` ACKs — and the iMID powered up, showed a clock and
+ran its menus. So:
+
+- **Presence costs two fixed frames every ~5 s.** The encoder emits both already, byte-for-byte
+  (checksums `0x33` and `0xf6`).
+- **The clock is one frame.** `op 0x3a` carries hour, minute and AM/PM; no menu interaction is
+  needed. `clock_tick()` in the encoder builds it.
+- **Answering the iMID's poll is optional.** The HDCC never answers; the iMID polled 414 times
+  and worked anyway. Reply anyway — it is one byte and it quiets the line — but do not treat a
+  missing ACK as the reason something does not work.
+- **Group timing is loose.** The stock HU packs its beacon into ~40 ms, the HDCC spaces two
+  frames 200 ms apart. Don't bother replicating the stock timing precisely.
+
+## The clock is a design choice, not a problem to solve
+
+Comparing three setups on the car (nothing on DUET / Metra HDCC / stock HU) shows the iMID lets
+you edit its clock **only** when a live peer is present *and* that peer does not advertise the
+time. So:
+
+- **Omit the time message** → *probably* the iMID keeps its own clock and the owner sets it from
+  the steering wheel, so **the bridge needs no time source at all.** Preferred, but see below.
+- **Send the time message every beacon** → the bridge owns the clock and must source the time.
+
+⚠ **Which lever actually controls it is not settled.** Two differences between the HDCC (clock
+editable) and the stock HU (clock locked) each explain it, and every capture fits both: the HU
+**advertises the time** in each keep-alive cycle and the HDCC does not, *and* the HU **ACKs** the
+iMID while the HDCC never does. More HDCC captures cannot separate them — it does both the same
+way every time.
+
+So test it with this bridge on the first run. Send the two keep-alives, then toggle the time
+message and the ACK responder independently and check the iMID's clock menu in each of the four
+combinations. The two mixed rows tell you which lever matters, and either answer is the one the
+build needs.
+
+**Two-minute multimeter test worth doing first:** measure iMID `A30` (`DUET_CONT`) to ground
+with ACC on, once with the HDCC connected and once with nothing connected. If it reads ~12 V
+with the HDCC and ~0 V without, the HDCC is the thing asserting it and **the bridge must assert
+it too** — which changes the wiring plan. If it reads ~12 V both ways, it comes from the car's
+ACC and the bridge can ignore it. This is the cheapest open question left, and it needs no
+adapter. (Measure only; never connect it to the analyzer or the adapter.)
+
+Also: **leave the car's `DUET_CONT` wire alone.** With no HU and no HDCC the iMID never even
+brings up its DUET transmitter — 67 s of capture, zero frames, one wire flat idle-high — and
+`DUET_CONT` is the likely enable. Never probe or drive it: static ~12 V.
+
+## Still unknown on the DUET side
+
+Exactly one thing: **whether now-playing text needs anything beyond the two presence frames.**
+The HDCC can't tell us, because it has no metadata and sends no text. Specifically:
+
+- whether the `29 30 03` status frame must be present before text is accepted, and
+- whether the clear-then-populate burst matters or a bare populated frame will do.
+
+Answered by one session with [`../tools/duet/duet_send.py`](../tools/duet/duet_send.py) and a
+USB-TTL adapter — no microcontroller required. Everything else on the DUET side is decoded.
+
+## The USB-TTL adapter
+
+**In use: DSD TECH SH-U09C2** — genuine FTDI FT232RL with a **1.8 / 3.3 / 5 V jumper that
+switches VCCIO**, i.e. the actual logic level of `TXD`/`RXD`, not just a power rail. That is
+the property that matters here, and it makes the wiring simpler than the alternatives:
+
+- Set to **5 V**, `TXD` swings a true 5 V *and* `RXD` becomes 5 V-tolerant. **No divider, no
+  series resistor** — both directions are handled by the jumper.
+- Set to **3.3 V**, likewise correct if the DUET line turns out to be 3.3 V.
+- Ignore the 1.8 V position entirely.
+- FT232RL is normally driverless on macOS; the port appears as `/dev/tty.usbserial-XXXXXXXX`.
+  (CP210x and CH340 boards usually need a vendor driver, and a plain CP2102 has `TXD`/`RXD`
+  fixed at 3.3 V with no level jumper at all — its "3.3V"/"5V" pins are power rails.)
+
+**Set the jumper before plugging anything into the car**, then confirm with a multimeter that
+the adapter's `TXD` idles at the voltage you selected. Leave the adapter's `VCC` pin
+unconnected — only `TXD`, `RXD` and `GND` are used.
+
+Which position? **Measure the car first:** key on, multimeter on the stock radio's `DUET_TX`.
+DUET idles high, so it reads ~3.3 V or ~5 V; match the jumper to it. If `--mode hdcc` then
+shows nothing, treat it as a level, ground or wiring problem rather than a protocol one.
+
+## The test session, in order
+
+1. **Before touching anything**, with the key on, put a multimeter on the stock radio's
+   `DUET_TX` and read the idle voltage (DUET idles high, so it is ~3.3 V or ~5 V). Set the
+   adapter's jumper to match. No divider is needed with the FT232RL board.
 2. Wire TX → `A13`, RX → `A29`, GND → `SH_DUET`/chassis. **Leave `DUET_CONT` (A30) alone** — it
    must stay energised or the iMID will not say a word — and make sure nothing else is driving
    `A13` at the same time as the adapter.
