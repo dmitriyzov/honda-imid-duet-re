@@ -22,6 +22,9 @@ Source captures (not in this repo — in the parent `CR-V Radio/` directory):
   "Windborn", album "Songs of Power", artist "Imperial Age". 66 frames.
 - `key in, key on, adjust clock.csv` — the HU "setup → adjust clock" flow. 53 frames.
 - `Good-duet-capture.csv` (= `digital.csv`, identical files) — a short 9-frame fragment.
+- `Saleae Logic captures/iMid, stock HU, USB music.csv` and
+  `… USB music, switching songs.csv` — **the USB/iPod family**, and the proof that text
+  is UTF-16BE. 86 frames each, 100% clean. The first switches USB → CD mid-capture.
 - `digital-1.csv` — **no DUET content.** 1.5 M rows, but both DUET probes recorded only noise
   (≈350 k sub-microsecond spikes, zero framed bytes at any glitch threshold). `CAN_H` in it
   *is* real 125 kbit/s B_CAN. Don't spend time re-decoding its DUET columns.
@@ -99,21 +102,31 @@ now-playing.
 
 ## Now-playing payload — **length solved**
 ```
-46 50 03 01 00   <type>   [04 <ASCII text>]   <00 padding to exactly 71 bytes>
+46 50 <src> 01 00   <type>   [<enc> <text>]   <00 padding to exactly 71 bytes>
 ```
-- `46 50 03 01 00` — fixed 5-byte header on every now-playing frame. (`46 50` = "FP"; the rest
-  constant. Role not fully pinned; treat as a literal prefix.)
-- `<type>` — field selector:
-  - `0x41` = **Title**
-  - `0x40` = **Album**
-  - `0x42` = **Artist**
-- `04` — text tag, present when the field has text; then the ASCII string (not
-  null-terminated inside the field; the string runs until the `00` padding).
-- **The payload is always exactly 71 bytes**, in all 21 now-playing frames across all captures,
-  text or empty. So the text field is 5 header + 1 type + 1 tag + **64 bytes of ASCII**, zero
-  padded. That closes the old "exact pad length unknown" question: pad to 71.
-- An **empty frame** = `46 50 03 01 00 <type>` + 65 bytes of `00`, **no `04`/text** → clears
-  that field.
+- `46 50` — fixed opcode pair on every now-playing frame (`op 0x50`).
+- `<src>` — **the source sub-type, which mirrors the source selector in `op 0x30` byte 2.**
+  `0x03` for a disc, `0x06` for USB/iPod. Each family numbers its fields differently *and*
+  carries text in a different encoding — see the USB section below.
+- `<type>` — field selector, **per family**:
+
+  | field | disc (`src` = `0x03`) | USB (`src` = `0x06`) |
+  |---|---|---|
+  | Title  | `0x41` | `0x50` |
+  | Album  | `0x40` | `0x51` |
+  | Artist | `0x42` | `0x52` |
+
+- `<enc>` — **an encoding marker, not a constant.** This was previously documented as a fixed
+  `04` "text tag" because every capture available at the time was a disc:
+  - `0x04` → **Latin-1**, one byte per character (disc)
+  - `0x02` → **UTF-16, big-endian**, two bytes per character (USB)
+  - `0x00` → no text at all → **clears** that field
+  - `0x13` → seen on Album/Artist with a 1-byte body (`05`, `06`) while a voice memo was the
+    current item. Not text. **Undecoded.**
+- **The payload is always exactly 71 bytes**, in every now-playing frame across every capture,
+  text or empty, in both families. So the field is 5 header + 1 type + 1 marker + **64 bytes of
+  text**, zero padded — which in UTF-16BE is 32 characters, not 64.
+- An **empty frame** = `46 50 <src> 01 00 <type>` + 65 bytes of `00` → clears that field.
 
 ## Behavior
 On a track change the HU emits, ~45 ms apart: **clear** Title, Album, Artist, then **populated**
@@ -500,13 +513,15 @@ then a ~240 ms pause, repeating for as long as nothing transmits.
 `iMid, cd, fm, clock.csv` capture switches CD → AM → FM with a probe on the line, and the two
 sources use entirely different, non-overlapping frame sets:
 
-| | **disc** | **tuner (AM/FM)** |
-|---|---|---|
-| status frame | `op 0x30`, len **42**, `29 30 **03**` | `op 0x30`, len **35**, `22 30 **01**` |
-| text frame | `op 0x50` sub-type `0x03` — title/album/artist | `op 0x51` — the six preset labels |
-| extra | — | `op 0xdf` — the tuned frequency |
+| | **disc** | **tuner (AM/FM)** | **USB / iPod** |
+|---|---|---|---|
+| status frame | `op 0x30`, len **42**, `29 30 **03**` | `op 0x30`, len **35**, `22 30 **01**` | `op 0x30`, len **32**, `1f 30 **06**` |
+| text frame | `op 0x50` sub-type `0x03` — title/album/artist | `op 0x51` — the six preset labels | `op 0x50` sub-type `0x06` — title/album/artist |
+| field types | `41` / `40` / `42` | — | `50` / `51` / `52` |
+| text encoding | Latin-1 (marker `04`) | Latin-1 | **UTF-16BE** (marker `02`) |
+| extra | — | `op 0xdf` — the tuned frequency | — |
 
-**Byte 2 of `op 0x30` is the source selector** — `0x03` disc, `0x01` tuner — and it comes with a
+**Byte 2 of `op 0x30` is the source selector** — `0x03` disc, `0x01` tuner, `0x06` USB — and it comes with a
 different payload length and layout, so the iMID dispatches on it. The moment the user pressed
 AM/FM, the HU stopped sending `29 30 03` and `op 0x50` text entirely and started sending
 `22 30 01`, `op 0x51` and `op 0xdf`. Nothing gradual, no shared mode field.
@@ -522,6 +537,10 @@ hypotheses it floated:
   bytes 35–37 stay `41 40 42` and the tuner frame has no equivalent field at all — it has its
   own fixed layout instead. The iMID is not rendering from a field list; it has one renderer
   per source family.
+  *Updated 2026-11-19:* the manifest is nonetheless **real and present in both text families** —
+  the USB status carries `50 51 52` at bytes 24–26, exactly parallel to the disc's `41 40 42` at
+  35–37. It still is not the dispatch mechanism (it only ever restates that family's own fixed
+  numbering, and never varied in any capture), but it is not an artifact either.
 
 ### What this means for masquerading as CD — **the recipe is unchanged, and now confirmed**
 
@@ -534,6 +553,84 @@ CD, speak the disc family.** That is exactly what the encoder already emits.
 
 There is nothing else in the capture that distinguishes the CD source, and no tuner-only field
 that has to be suppressed — simply never sending `op 0x51`/`op 0xdf` is sufficient.
+
+# USB / iPod source — **DECODED 2026-11-19**
+
+Captures: `iMid, stock HU, USB music.csv` (86 frames, 86 checksum-OK) and
+`iMid, stock HU, USB music, switching songs.csv` (86 frames, 86 checksum-OK). Stock HU, iPhone
+connected over USB, with a narrated crib. The first capture also **switches USB → CD partway
+through**, so both families appear on the same wire in one recording — that is what makes the
+comparison airtight rather than inferred across captures.
+
+## Text is UTF-16 big-endian — **Verified**
+
+This is the headline. The disc family's Latin-1 is *not* how this link carries text in general;
+it is one of (at least) two encodings, selected by the marker byte.
+
+```
+46 50 06 01 00 52 02   00 47 00 69 00 6f 00 6c 00 ec 00 20 00 26 00 20 00 41 00 73 00 73 00 69 00 61
+                   ^^  G     i     o     l     ì     ␠     &     ␠     A     s     s     i     a
+                   marker 0x02 = UTF-16BE
+```
+`Giolì & Assia` → `ì` is `00 ec` (U+00EC). And from the sibling capture:
+```
+46 50 06 01 00 50 02   00 44 00 4e 00 41 00 20 22 1e
+                       D     N     A     ␠     ∞
+```
+`DNA ∞` → `22 1e` is **U+221E INFINITY**, which has no Latin-1 representation at all. That rules
+out "Latin-1 with an odd pad" and any single-byte codepage: the field is genuine UTF-16BE.
+
+Practical limit: 64 payload bytes = **32 characters** in this family, against 64 in the disc
+family.
+
+## USB status frame — `op 0x30`, len 32, `1f 30 06`
+
+```
+1f 30 06 00 01 00 00 02  ff f2 58  ff 22 52  ff f2 41  00 00 ff ff ff 08 00  50 51 52  00 00 00 1e 74
+ 0  1  2  3  4  5  6  7   8  9 10  11 12 13  14 15 16                        24 25 26
+```
+- **bytes 14–16 — elapsed time**, packed BCD, `0xF` = blank digit. **Verified**: it increments
+  by exactly 1 per second (14 increments across 14.4 s) and **resets to `00` at the moment the
+  user pressed next**, which is also when the title frames change. `ff f2 41` → 2:41.
+- **bytes 24–26 — the field-type manifest** `50 51 52`, the USB family's own Title/Album/Artist
+  numbering. Parallel to `41 40 42` at bytes 35–37 of the disc status.
+- **bytes 8–10 and 11–13 — two more 6-nibble BCD fields. UNDECODED.** They change on track
+  change and look like durations (`ff 22 53` → 22:53, `ff f2 58` → 2:58), but the narration did
+  not record track lengths, and the two values move inconsistently with a simple
+  duration/remaining reading. Do not rely on them; they are printed raw by the decoder.
+- byte 31 drifts slowly (`f0 f1 f2 …`, `74 75 76 …`) — **undecoded**.
+
+The idle beacon `op 0x32` byte 2 is `0x30` here, consistent with the existing rule: `0x40` only
+for a disc, `0x30` for everything else.
+
+## Timeline of the capture, against the narration
+
+| t (s) | wire | narration |
+|---|---|---|
+| 9.6 | source → `06`, fields `50 51 52` | HU powers up into USB mode |
+| 11.3 | TITLE `New Recording 67`, Album/Artist marker `0x13` | last-played item was a voice memo |
+| 16.5–17.2 | `I'll Be Fine` / `Fire Hell and Holy Water` / `Giolì & Assia`, elapsed 2:41 | music playing, resumed mid-track |
+| 26.4–27.1 | clear, then `Dreaming` / `The Films Collection` / `DJ Dado`, elapsed resets to 0:00 | pressed next |
+| 41.9 | source → `03`, len 42, fields `41 40 42`, **Latin-1** | switched to CD |
+| 42.2 | `Call of the Towers` / `Songs of Power` / `Imperial Age` | |
+
+Field order differs between families: the disc sends Title, Album, Artist; USB sends
+Title, **Artist, Album**. Both are preceded by a three-frame clear.
+
+## What this changes for the bridge — **a real design choice**
+
+The bridge currently speaks the **disc** family, which is still the right default: it is the
+best-attested path and the iMID's CD renderer is known-good.
+
+But a CarPlay source is conceptually a USB source, and the USB family buys **UTF-16BE**, i.e.
+correct rendering of accented and non-Latin track metadata — which Latin-1 simply cannot carry.
+If international metadata matters, speaking the `0x06` family is now a documented option:
+`1f 30 06 …` status + `op 0x50` sub-type `0x06` with types `50`/`51`/`52` and marker `0x02`.
+
+**Open before anyone switches:** nobody has yet confirmed *visually* that the iMID renders
+`ì` and `∞` correctly on its own display — the capture only proves the head unit **sends**
+them. The panel may well substitute or drop glyphs it has no font for. Confirm on the hardware
+before treating UTF-16BE as an advantage.
 
 # Tuner frames
 

@@ -10,7 +10,7 @@ Checksum: 0x13 XOR (XOR of all payload bytes).
 Every payload is <len> <op> <data...> where len = the number of bytes after it
 (so len+1 == payload length -- holds for 134/134 captured frames) and op is the message
 opcode. op 0x50 = display/info (sub-type at byte 2: 0x03 now-playing text, 0x12 setup menu),
-op 0x30 = status, op 0x3a = clock tick (full time), op 0xd4/0xd7 = iMID -> HU.
+op 0x30 = status (byte 2 = source: 0x03 disc, 0x01 tuner, 0x06 USB), op 0x3a = clock tick (full time), op 0xd4/0xd7 = iMID -> HU.
 
 THE SOURCE (CD / AM / FM) IS NOT A MODE BYTE -- it is which opcode family the HU uses.
   disc:  op 0x30 len 42 "29 30 03"  + op 0x50/0x03 now-playing text (title/album/artist)
@@ -42,7 +42,8 @@ import csv, bisect, sys
 BAUD = 19200
 BIT  = 1.0 / BAUD      # ~52.08 us
 MIN_WIDTH = 0.25       # drop transitions that don't hold this fraction of a bit
-TYPE = {0x41: "TITLE", 0x40: "ALBUM", 0x42: "ARTIST"}
+TYPE     = {0x41: "TITLE", 0x40: "ALBUM", 0x42: "ARTIST"}   # disc family (sub-type 0x03)
+TYPE_USB = {0x50: "TITLE", 0x51: "ALBUM", 0x52: "ARTIST"}   # USB  family (sub-type 0x06)
 
 def load(path):
     with open(path) as f:
@@ -121,19 +122,47 @@ def bcdn(bs):
 # but it does NOT require an answer: the HDCC never replies and the iMID works anyway.
 RX_OPS = {0xd4: "POLL", 0xd7: "REPORT"}
 
+def nowplaying_text(p):
+    """Decode one now-playing text body. Byte 6 is an ENCODING MARKER, not a constant:
+    0x04 = Latin-1 (the disc family), 0x02 = UTF-16 big-endian (the USB family),
+    0x00 = no text at all, i.e. clear the field."""
+    mark, body = p[6], p[7:]
+    if mark == 0x04:
+        return body.split(b'\x00')[0].decode('latin1'), "latin1"
+    if mark == 0x02:
+        b = body.rstrip(b'\x00')
+        if len(b) % 2:
+            b = b[:-1]
+        return b.decode('utf-16-be', errors='replace'), "utf16be"
+    return "", ("clear" if mark == 0x00 else "mark%02x" % mark)
+
+
 def classify(p):
     if len(p) > 1 and p[1] in RX_OPS:
         return "iMID:" + RX_OPS[p[1]], p[2:].hex(' ')
-    if p[:5] == b'\x46\x50\x03\x01\x00' and len(p) > 5:
-        typ = TYPE.get(p[5], "FIELD_%02x" % p[5])
-        txt = p[7:].split(b'\x00')[0].decode('latin1') if len(p) > 7 and p[6] == 0x04 else ""
-        return "NOWPLAYING", "%-6s=%r%s" % (typ, txt, "" if txt else " (clear)")
+    # Now-playing text. Byte 2 mirrors the source selector, and each source family numbers
+    # its fields differently AND uses its own text encoding -- see nowplaying_text().
+    if p[:2] == b'\x46\x50' and p[2] in (0x03, 0x06) and p[3:5] == b'\x01\x00' and len(p) > 6:
+        tmap = TYPE if p[2] == 0x03 else TYPE_USB
+        typ = tmap.get(p[5], "FIELD_%02x" % p[5])
+        txt, enc = nowplaying_text(p)
+        return "NOWPLAYING", "%-6s=%r%s" % (
+            typ, txt, "" if txt else " (%s)" % enc)
     # Disc status. Track at 11; elapsed is bytes 13-14 as 4 packed BCD digits (mmss).
     if p[:4] == b'\x29\x30\x03\x00' and len(p) >= 42:
         el = bcdn(p[13:15])
         return "CD:STATUS", "track=%s elapsed=%s:%s fields=%s%s" % (
             bcd(p[11]).lstrip('0') or '0', (el[:-2] or '0'), el[-2:],
             p[35:38].hex(' '), "  CHANGING" if p[39] & 0x80 else "")
+    # USB / iPod status. Same role as the disc status, shorter frame. Bytes 14-16 are the
+    # elapsed time (packed BCD, 0xF = blank digit) and bytes 24-26 list the text field types
+    # about to follow -- exactly as bytes 35-37 do for a disc. The two 6-nibble BCD fields at
+    # 8-10 and 11-13 change on track change but their meaning is NOT established; printed raw.
+    if p[:3] == b'\x1f\x30\x06' and len(p) >= 27:
+        el = bcdn(p[14:17])
+        return "USB:STATUS", "elapsed=%s:%s fields=%s  bcd8=%s bcd11=%s" % (
+            (el[:-2] or '0'), el[-2:] if len(el) >= 2 else el,
+            p[24:27].hex(' '), bcdn(p[8:11]), bcdn(p[11:14]))
     # Tuner status. Frequency at 9-11 (packed BCD, 0xF blank); 8 ASCII chars at 14-21.
     if p[:3] == b'\x22\x30\x01' and len(p) >= 24:
         txt = p[14:22].decode('latin1').rstrip('\x00 ')
