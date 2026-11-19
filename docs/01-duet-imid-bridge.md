@@ -94,11 +94,43 @@ DUET* are the **HU-fed** ones: CD, Radio, probably BT. So the bridge should masq
 HU-fed source — **CD-Text is the top target** (title/artist/album, the exact fields we
 need). The decoded now-playing frames captured so far were a CD source, which supports this.
 
-## Artwork is out of reach — **Verified reasoning**
+## Artwork is out of reach — **still true, but the reasoning was wrong**
 
-Cover art never leaves the HU on any bus, and the iMID's artwork/progress screen is local
-to its own iPod hosting. The best the bridge can do is **rich text**. Artwork would require
-emulating an iPod on the iMID's own USB/iAP port — a separate, much larger project.
+Conclusion unchanged: the best the bridge can do is **rich text**. The *reason* has been
+corrected — see below. Direct measurement: the whole DUET link runs at **59–137 bytes/second**
+across every capture, 3–7% of what 19200 baud allows, and the largest frame on it is 114 bytes
+(`op 0x60`, mostly zeros). A thumbnail JPEG is kilobytes and would appear as an unmistakable
+sustained burst. There is none, in any capture. **Artwork is not on DUET**, full stop.
+
+If the iMID displays artwork at all in this car, it arrives some other way — the obvious
+candidate on the same connector is **GA-Net IEBus** (`A11 GA_BUS-` / `A27`, see
+[../reference/duet-pinout.csv](../reference/duet-pinout.csv)), which is a separate bus entirely
+and has never been probed. Unknown, and out of scope for a DUET bridge either way.
+
+## CORRECTION — the iMID does NOT own the iPod source — **Verified 2026-11-19**
+
+Earlier notes ([notes/DUET-Bridge-Option.txt](notes/DUET-Bridge-Option.txt) lines ~185, 193,
+225, 242) held that iPod and USB are "iMID-owned" sources the iMID plays itself, that their
+now-playing text is generated locally, and therefore that *"'iPod source + text' over DUET may
+be ignored because the iMID owns iPod locally"*. That was inference from a walkthrough video,
+and the captures **falsify it**.
+
+With an iPhone on the port, `op 0x30` byte 2 = `0x06` and three `op 0x50` sub-`0x06` text frames
+carrying UTF-16BE are sent **by the head unit**, on the HU→iMID wire, and the iMID renders them
+(visually confirmed through `∞` and Cyrillic). Direction is not in doubt:
+
+| wire | opcodes | who |
+|---|---|---|
+| Channel 0 | `0xd4` only (415 frames) | iMID → HU (the poll) |
+| Channel 1 | `0x30` `0x32` `0x3a` `0x3b` `0x50` `0x60` | **HU → iMID** |
+
+and in `iMid, HDCC - changing clock.csv` — stock HU *unplugged*, HDCC-01 driving the line —
+Channel 1 carries only the HDCC's 20 frames. The head unit is the source of that wire.
+
+**Consequence: masquerading as iPod is viable**, and the old worry that the iMID would ignore
+iPod-family DUET frames is dead. It does not ignore them; it displays them. The practical
+trade against masquerading as CD is 32 characters per field instead of 64, bought with
+UTF-16BE and correct accented/Cyrillic rendering.
 
 ## The Metra HDCC / AXHN-1 — a working CAN→DUET reference
 
