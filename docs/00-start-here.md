@@ -48,8 +48,9 @@ firmware section in [01-duet-imid-bridge.md](01-duet-imid-bridge.md).
   HU-unplugged capture to diff.
 - Whether the iMID requires the HU's periodic traffic (the ~5.15 s idle beacon group, or the
   ~1 s media status), or the clear-then-populate burst, before it accepts injected
-  now-playing. One bench session with the ESP32 sketch answers all of it. The **handshake**
-  itself is no longer open: the iMID polls, the bridge must ACK, and the sketch does.
+  now-playing. One in-car session with `tools/duet/duet_send.py` answers it. **Presence itself
+  is no longer open** — the Metra HDCC holds the link with only `10 30` + `71 60` every ~5 s —
+  but whether *text* needs more than that is untested, because the HDCC sends no text.
 **Decided, not open:** the metadata source. CarPlay will be made to report as **CD (or USB)**
 upstream, so the bridge reads the CD/USB external-display path that already carries track text
 — not anything CarPlay-specific. Cost: a CD icon instead of cover art. See
@@ -57,8 +58,8 @@ upstream, so the bridge reads the CD/USB external-display path that already carr
 [honda-sasanqua-re](https://github.com/dmitriyzov/honda-sasanqua-re) repo.
 
 **Solved since the last pass:** the payload pad length (71 bytes), the frame **length/opcode**
-structure, and the **handshake** — the iMID initiates and the bridge must ACK, which supersedes
-"nothing must be answered".
+structure, and the **handshake** — the iMID initiates, and answering its poll with `0x06` is
+worth doing but is *not* required (the Metra HDCC never answers and the iMID works anyway).
 
 **Solved by `Saleae Logic captures/iMid, cd, fm, clock.csv`** (a narrated 98 s run through CD,
 AM, FM and a clock adjustment):
@@ -70,6 +71,17 @@ AM, FM and a clock adjustment):
   `op 0x32` byte 2 is only a disc indicator. Both of the hypotheses recorded earlier were
   wrong about the mechanism, but the CD-masquerade recipe they both predicted is correct.
 - The tuner frames, incidentally: `op 0xdf` frequency (24-bit kHz), `op 0x51` preset labels.
+
+**Solved by `Saleae Logic captures/iMid, HDCC - changing clock.csv`** (stock HU unplugged, a
+Metra HDCC-01 driving the line):
+- **The minimum viable head unit.** The HDCC holds the link with **two fixed frames every ~5 s**
+  (`10 30`, `71 60`) plus `op 0x3a` when the time changes. No status frame, no disc indicator,
+  no ACKs, 20 frames in 67 s. The encoder already emits all of them byte-for-byte.
+- **`op 0x3a` carries the whole time** (hour / minute / AM-PM), and setting the iMID clock needs
+  nothing but that frame. This corrects the old "minute tick" reading, in which I had called
+  bytes 3 and 5 constants without checking them against the other captures.
+- **Answering the iMID's poll is optional.** The HDCC never does, and the iMID polled 414 times
+  and worked fine.
 
 ## How to read these documents
 

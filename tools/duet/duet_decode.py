@@ -10,7 +10,7 @@ Checksum: 0x13 XOR (XOR of all payload bytes).
 Every payload is <len> <op> <data...> where len = the number of bytes after it
 (so len+1 == payload length -- holds for 134/134 captured frames) and op is the message
 opcode. op 0x50 = display/info (sub-type at byte 2: 0x03 now-playing text, 0x12 setup menu),
-op 0x30 = status, op 0x3a = minute tick, op 0xd4/0xd7 = iMID -> HU.
+op 0x30 = status, op 0x3a = clock tick (full time), op 0xd4/0xd7 = iMID -> HU.
 
 THE SOURCE (CD / AM / FM) IS NOT A MODE BYTE -- it is which opcode family the HU uses.
   disc:  op 0x30 len 42 "29 30 03"  + op 0x50/0x03 now-playing text (title/album/artist)
@@ -115,7 +115,10 @@ def bcdn(bs):
             out += "" if n == 0xf else str(n)
     return out
 
-# iMID -> HU opcodes, seen only in the key-on capture.
+# iMID -> HU opcodes. The poll is 0d d4 07 00 04 30 c3 10 <state> 00 00 00 00 00; byte 8
+# ("state") is 0x00 at power-up and 0x05 once the iMID is running its own menus. The iMID
+# repeats the poll in bursts (~3 x 30 ms, then a ~240 ms pause) until the HU transmits --
+# but it does NOT require an answer: the HDCC never replies and the iMID works anyway.
 RX_OPS = {0xd4: "POLL", 0xd7: "REPORT"}
 
 def classify(p):
@@ -158,8 +161,11 @@ def classify(p):
             {2: "hour", 3: "min"}.get(f & 0x0f, f & 0x0f))
     if len(p) > 2 and p[1] == 0x50 and p[2] == 0x12:
         return "MENU", "screen=%02x  %s" % (p[3], p[4:].hex(' '))
+    # Clock tick. Carries the WHOLE time: hour (0xF blanks the tens digit), minute, meridiem.
     if p[:2] == b'\x05\x3a' and len(p) == 6:
-        return "MINUTE", "mm=%s flag=%02x" % (bcd(p[4]), p[2])
+        return "TIME", "%s:%s %s  state=%02x" % (
+            bcdn(p[3:4]) or "?", bcd(p[4]),
+            {0x05: "AM", 0x06: "PM"}.get(p[5], "?%02x" % p[5]), p[2])
     # Beacon member. Byte 2 is 0x40 while a disc is the source, 0x30 otherwise.
     if p[:2] == b'\x0b\x32' and len(p) == 12:
         return "BEACON32", "b2=%02x (%s)" % (p[2], "disc" if p[2] == 0x40 else "not disc")

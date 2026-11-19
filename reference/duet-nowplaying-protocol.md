@@ -4,12 +4,16 @@ How the Honda head unit sends **Title / Album / Artist** to the 2012–14 iMID o
 line. Decoded from logic-analyzer captures of the proven combo (stock HU playing a CD, iMID
 showing the text), with known track titles as the crib.
 
-Confidence: **Verified** — every frame in every capture checksums clean (276/276 across the
-four usable captures), the ASCII matches the crib, and the frame builder in
+Confidence: **Verified** — every frame in every capture checksums clean (721/722 across the
+five usable captures, both directions; the single exception is one glitched iMID poll), the ASCII matches the crib, and the frame builder in
 [../bridge/esp32-duet-tx/duet_tx.h](../bridge/esp32-duet-tx/duet_tx.h) reproduces captured
 frames byte for byte.
 
 Source captures (not in this repo — in the parent `CR-V Radio/` directory):
+- `Saleae Logic captures/iMid, HDCC - changing clock.csv` — **stock HU unplugged, Metra HDCC-01
+  driving the line**, and the iMID's *own* clock menu walked 10:48 → 2:31 → 4:32 AM. 435
+  frames, of which only 20 are from the HDCC. This is the lower bound on what a bridge must
+  send — see the HDCC section.
 - `Saleae Logic captures/iMid, cd, fm, clock.csv` — **the decisive one.** 98 s with a narrated
   timeline: key on, CD (three tracks of "Songs of Power"), AM, FM 103.5 "KTU", then setup →
   adjust clock walking 1:28 PM → 1:33 PM → 12:33 PM → 11:33 AM → 10:33 AM. 148 frames.
@@ -70,7 +74,7 @@ DLE STX                        DLE ETX
 | `0x30` | 17 | HU → iMID | idle beacon, first frame of the ~5.15 s group |
 | `0x30` | 8 | HU → iMID | seen once entering the clock menu |
 | `0x32` | 12 | HU → iMID | source/state, in the beacon group |
-| `0x3a` | 6 | HU → iMID | **minute tick** |
+| `0x3a` | 6 | HU → iMID | **clock tick** — the whole time (hour, minute, AM/PM) |
 | `0x3b` | 4 | HU → iMID | in the beacon group; always `03 3b 00 00` |
 | `0x50` | 71 | HU → iMID | **now-playing text** (sub-type `03` at byte 2) |
 | `0x50` | 12 | HU → iMID | **clock set** (sub-type `12` at byte 2) |
@@ -90,7 +94,7 @@ DLE STX                        DLE ETX
 checksum = 0x13  XOR  (XOR of every payload byte)
 ```
 (payload = the de-stuffed bytes between `10 02` and `10 03`; padding `00`s don't affect it).
-Verified on all 276 frames across the four usable captures, and on every frame type — not just
+Verified on all 722 frames across the five usable captures, both directions, and on every frame type — not just
 now-playing.
 
 ## Now-playing payload — **length solved**
@@ -155,10 +159,10 @@ head unit has answered; the HU then begins its own traffic and the iMID switches
 The payload (`07 00 04 30 c3 10 00 …`) is identical in all five polls, so nothing in it is a
 nonce or a counter — a fixed ACK is very likely enough of a reply.
 
-**Bridge implication:** the bridge must **answer the iMID's frames with `0x06`**, at minimum
-during bring-up. `bridge/esp32-duet-tx/esp32-duet-tx.ino` does this. Whether the iMID will
-*also* accept now-playing without ever having been answered is untested — but there is no
-reason to find out the hard way, since replying costs one byte.
+**Bridge implication — softened by the HDCC capture.** Answering with `0x06` is *worth doing*
+but is **not required**: the Metra HDCC never answers the poll at all, and the iMID polled 414
+times and worked anyway. See the HDCC section. `bridge/esp32-duet-tx/esp32-duet-tx.ino` and
+`tools/duet/duet_send.py` both reply, which keeps the line quiet and a capture readable.
 
 The other iMID frame, op `0xd7` (`08 d7 00 00 05 00 00 00 00`), was sent once at t=33.5, about
 3.9 s after the clock-adjust session ended. Reads as a menu-exit or user-action report.
@@ -190,7 +194,7 @@ the idle beacon below.
 - **No clock field.** The wall-clock minute rolled over (`0x41` → `0x42`) inside that span, at
   t≈28.8. Across all 32 status frames, the only bytes that change at all are bytes 11, 14, 34,
   39, 40 and 41 — and none of them moves at the rollover. The time goes out in the separate
-  op-`0x3a` minute frame instead.
+  op-`0x3a` clock-tick frame instead.
 - **byte 11** = track index — steps 03 → 04 → 05, and 07 → 08 → 09 in the new capture, at each
   track change. **Verified.** BCD (no value above 9 has been observed, but everything else
   numeric on this link is BCD).
@@ -213,7 +217,7 @@ When **no source is playing**, the HU sends a group of five frames every **~5.15
 
 ```
 10 30 …   (op 30, len 17)
-05 3a …   (op 3a, len 6)   <- the minute tick
+05 3a …   (op 3a, len 6)   <- the clock tick
 0b 32 …   (op 32, len 12)
 03 3b …   (op 3b, len 4)
 71 60 …   (op 60, len 114)
@@ -234,9 +238,10 @@ depending on whether something is playing.
 This is what makes the iMID defer its own clock-adjust menu (the two-menu behaviour owners
 report): the beacon carries the minute every ~5 s, so the HU is visibly the clock's owner.
 
-**Open:** whether the bridge must emit either of these before the iMID will accept
-now-playing. The beacon is the cheaper guess if it turns out to be needed — five fixed frames,
-only the minute varying.
+**Mostly answered by the HDCC capture.** A shipping Metra HDCC-01 holds the link with just
+**two** of these five frames — `10 30` and `71 60`, every ~5 s — and the iMID is happy. See the
+HDCC section below. What is still untested is whether *now-playing text* needs any of them;
+the HDCC sends no text, so it cannot tell us.
 
 ## `0b 50 12 0a` clock-set — **fully Verified**
 Sent by the HU "setup → adjust clock" flow. 12-byte payload:
@@ -266,22 +271,87 @@ Sent by the HU "setup → adjust clock" flow. 12-byte payload:
     exit from the menu.
 - Confirms the **HU owns the clock**, which is why the Metra HDCC/AXHN-1 exists.
 
-## `05 3a` minute tick — **newly identified**
+## `op 0x3a` clock tick — **carries the WHOLE time — fully Verified**
 ```
-05 3a <flag> f3 <mm> 05        6-byte payload
-            ^2    ^4
+05 3a <state> <hh> <mm> <ap>        6-byte payload
+            ^2    ^3   ^4    ^5
 ```
-- **byte 4 = minutes, BCD** — `0x34`, `0x41`, `0x42`, `0x55` across the captures. It always
-  agrees with byte 10 of the clock-set frames. This is the HU announcing the wall-clock minute.
-- Sent **twice over**: once in every idle beacon group, *and* standalone at the instant the
-  minute rolls over. The `0x41` → `0x42` step in `great-duet-capture.csv` arrives at t=28.80 on
-  its own, mid-playback, with no beacon group around it — so a bridge that wants the iMID clock
-  right should send this frame once a minute regardless of what else it is doing.
-- byte 2 = `01` normally, goes `00` at the moment the clock-set flow starts. **Inferred** as an
-  "authoritative / being edited" flag.
-- byte 3 = `f3` and byte 5 = `05` are constant in all four captures, **including one taken at
-  1:28 PM and one at 3:55 AM** — so neither is the hour, and this frame carries the minute
-  only. The hour travels in the clock-set frame above.
+⚠ **This supersedes the earlier "minute tick" reading, which was wrong.** That note claimed
+bytes 3 and 5 were constants and that "neither is the hour" — asserted from the byte values in
+one capture without checking the others. They are not constants:
+
+- **byte 3 = hour, BCD, with `0xF` blanking the tens digit** — the same convention as the tuner
+  frequency and the elapsed time. `0xf1` at 1:27 PM, `0xf3` at 3:55 AM, `0xf2`/`0xf4` as the
+  HDCC was walked 2:31 → 4:31. And decisively, **`0x10`** in the frame right after the clock was
+  set to 10:33 AM — the tens digit appearing is what proves `0xF` is a blank and not part of a
+  constant.
+- **byte 5 = meridiem: `0x05` AM, `0x06` PM.** `0x06` appears only in the 1:27/1:28 PM frames
+  and `0x05` in every AM frame across four captures. It agrees with byte 7 of the clock-set
+  frame (`0x01`/`0x02`) at every instant where both are present, including through the
+  12 PM → 11 AM crossing.
+- **byte 4 = minute, BCD.** (This part of the old note was right.)
+- byte 2 = state: `0x01` settled, `0x00` while the HU's clock-set screen is open, `0x02` from
+  the HDCC while its clock is being adjusted.
+
+**So this one frame sets the iMID's clock, with no menu interaction.** That is how the Metra
+HDCC does it — see below. The `0b 50 12 0a` clock-set frame is the *HU's menu rendering*, not
+the mechanism.
+
+Sent in every beacon group, *and* standalone the moment the time changes. A bridge that wants
+the iMID clock right should send it once a minute regardless of what else it is doing.
+
+# What the Metra HDCC does — **the minimum viable head unit**
+
+`iMid, HDCC - changing clock.csv` is the most useful capture for the bridge: the **stock HU was
+unplugged** and a Metra **HDCC-01** drove the line instead. It is a shipping commercial product
+doing exactly our job, so what it gets away with is a lower bound on what we must do.
+
+In **67 seconds it sent 20 frames, of only three types**:
+
+| Frame | Len | Cadence |
+|---|---|---|
+| `10 30 00 00 00 00 00 ff ff 00 …` | 17 | every ~4.99 s |
+| `71 60 00 0b 00 00 ff ff 00 …` | 114 | ~200 ms after each `10 30` |
+| `05 3a <state> <hh> <mm> <ap>` | 6 | only when the time changed |
+
+And that is **all**. No `29 30` status, no `0b 32` disc indicator, no `03 3b`, no `op 0x50` text
+(it has no metadata to show). The iMID powered up, displayed a clock, and ran its menus.
+
+Three conclusions, all of which matter:
+
+1. **The "HU present" signal is just `10 30` + `71 60`, every ~5 s.** Two fixed frames, zero
+   variable content. The stock HU's 5-frame group is a superset. Our encoder already emits both
+   byte-for-byte — same payloads, same checksums (`0x33` and `0xf6`).
+2. **Beacon framing is loose.** The stock HU packs its group into ~40 ms; the HDCC spaces its
+   two frames **200 ms** apart and the iMID is content. So timing within the group is not
+   something to replicate carefully.
+3. **The iMID's poll does NOT have to be answered.** ⚠ *This corrects "the bridge MUST reply
+   `0x06`" recorded earlier in this document.* The HDCC sent **zero** `0x06` bytes while the
+   iMID polled **414 times** over 41 s — and the iMID still worked. The iMID does ACK what it
+   receives (21 ACKs for 20 frames). With the stock HU the iMID polls 5 times and stops, so
+   answering only ends the polling. Replying is still worth doing — it is one byte, and it keeps
+   a capture readable — but it is **not a gate**.
+
+### Why the clock jumped 10:48 → 2:31 AM
+
+The iMID showed `10:48` on ACC, then jumped to `2:31 AM` on the first "up" press of its own
+clock menu. `10:48` was the iMID's own value, with nothing authoritative on the line yet — the
+HDCC's first `op 0x3a` of the session only went out at t=41.8, by which point the user had
+already pressed up. From then on the display tracked the HDCC's `op 0x3a` exactly
+(`f2`→2:31, `f4`→4:31, then 4:32).
+
+Also note the iMID sent **nothing but polls** in its own direction — 415 frames, all `op 0xd4`.
+So the steering-wheel clock adjustment does **not** travel over DUET; the HDCC learned about it
+some other way (it is wired to the car's other buses) and reported the result back as `op 0x3a`.
+
+### The iMID's poll frame
+```
+0d d4 07 00 04 30 c3 10 <state> 00 00 00 00 00
+                         ^8
+```
+Byte 8 is `0x00` at power-up and `0x05` once the iMID is running its own menus (`0x03` for one
+frame at the very start). Undecoded beyond that. Cadence is **bursts**: ~3 polls 30 ms apart,
+then a ~240 ms pause, repeating for as long as nothing transmits.
 
 ## How the iMID knows the source (CD vs AM vs FM) — **SOLVED**
 

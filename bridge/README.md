@@ -67,15 +67,40 @@ Nothing else distinguishes the CD source on this link, and there is no tuner fie
 be suppressed — simply never sending `op 0x51`/`op 0xdf` is enough. The encoder already emits
 exactly this. See the source section of the protocol reference for the evidence.
 
+## What a real product gets away with
+
+The best evidence for how little the bridge has to do comes from capturing a **Metra HDCC-01**
+with the stock head unit unplugged. In 67 seconds it sent **20 frames, of three types**:
+
+| Frame | Len | Cadence | Content |
+|---|---|---|---|
+| `10 30 00 00 00 00 00 ff ff 00 …` | 17 | every ~4.99 s | fixed |
+| `71 60 00 0b 00 00 ff ff 00 …` | 114 | ~200 ms later | fixed |
+| `05 3a <state> <hh> <mm> <ap>` | 6 | on time change | the clock |
+
+No status frame, no disc indicator, no `0x06` ACKs — and the iMID powered up, showed a clock and
+ran its menus. So:
+
+- **Presence costs two fixed frames every ~5 s.** The encoder emits both already, byte-for-byte
+  (checksums `0x33` and `0xf6`).
+- **The clock is one frame.** `op 0x3a` carries hour, minute and AM/PM; no menu interaction is
+  needed. `clock_tick()` in the encoder builds it.
+- **Answering the iMID's poll is optional.** The HDCC never answers; the iMID polled 414 times
+  and worked anyway. Reply anyway — it is one byte and it quiets the line — but do not treat a
+  missing ACK as the reason something does not work.
+- **Group timing is loose.** The stock HU packs its beacon into ~40 ms, the HDCC spaces two
+  frames 200 ms apart. Don't bother replicating the stock timing precisely.
+
 ## Still unknown on the DUET side
 
-- Whether the iMID needs the `29 30` heartbeat before accepting now-playing
-  (`SEND_HEARTBEAT` in the sketch — try `0` first, it may just work).
-- Whether the iMID needs the clear-then-populate burst or accepts a bare populated frame.
+Exactly one thing: **whether now-playing text needs anything beyond the two presence frames.**
+The HDCC can't tell us, because it has no metadata and sends no text. Specifically:
 
-Both are answered by one session with [`../tools/duet/duet_send.py`](../tools/duet/duet_send.py)
-and a USB-TTL adapter — no microcontroller required. Everything else on the DUET side is
-decoded; the clock (hour and AM/PM) and the source question are both closed.
+- whether the `29 30 03` status frame must be present before text is accepted, and
+- whether the clear-then-populate burst matters or a bare populated frame will do.
+
+Answered by one session with [`../tools/duet/duet_send.py`](../tools/duet/duet_send.py) and a
+USB-TTL adapter — no microcontroller required. Everything else on the DUET side is decoded.
 
 ## Choosing the USB-TTL adapter
 

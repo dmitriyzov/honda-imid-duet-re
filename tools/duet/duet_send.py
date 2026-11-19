@@ -9,8 +9,9 @@ No microcontroller needed. This is the bench tool for answering, in order:
   stage 3  + media status      -- ... if not, does the ~1 s op 0x30 status unlock it?
   stage 4  + idle beacon      -- ... if not, does the ~5.15 s beacon group unlock it?
 
-Every stage also runs the ACK responder, which is not optional: the iMID is the link
-initiator and polls with an op-0xd4 frame every ~320 ms until something answers it.
+Every stage also runs the ACK responder. It is not strictly required -- the Metra HDCC
+never answers the iMID's poll and the iMID works regardless -- but answering stops the
+iMID polling in bursts forever, which keeps the capture readable.
 
   python3 -I duet_send.py --list
   python3 -I duet_send.py --port /dev/tty.usbserial-1234 --stage 1
@@ -105,7 +106,9 @@ def periodic(link, stage, state):
             state['elapsed'] = (state['elapsed'] + 1) % 100
         if stage >= 4 and now - last_beacon >= 5.15:
             last_beacon = now
-            for p in E.beacon(mm=time.localtime().tm_min, mode=E.SRC_CD):
+            t = time.localtime()
+            for p in E.beacon(hh=(t.tm_hour % 12) or 12, mm=t.tm_min,
+                              pm=t.tm_hour >= 12, mode=E.SRC_CD):
                 link.send(p); time.sleep(0.010)
         time.sleep(0.05)
 

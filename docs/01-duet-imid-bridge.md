@@ -58,7 +58,9 @@ Full pinout: [../reference/duet-pinout.csv](../reference/duet-pinout.csv).
   builder and a flashable ESP32 sketch; both reproduce captured head-unit frames byte for
   byte. The link is **symmetric**: both sides send framed messages and both ACK with `0x06`,
   and the **iMID is the initiator** — it polls with op `0xd4` every ~320 ms at power-up until
-  something answers. So the bridge **must** reply `0x06` to the iMID's frames; the sketch does.
+  something answers. The bridge **should** reply `0x06` to the iMID's frames, and the sketch
+  does — but it is not a gate: the Metra HDCC never answers, and the iMID polled 414 times and
+  worked anyway. Replying just stops the polling.
 - **Input side** — the CD/USB external-display path, once the head unit is patched to route
   CarPlay through it (`honda-sasanqua-re` `docs/07-resona-extdisp.md`,
   `docs/notes/DESIGN-CarPlay-to-iMID.txt`). Deployment of modified firmware is that project's

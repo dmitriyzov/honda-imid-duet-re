@@ -67,10 +67,22 @@ def clock(hh, mm, state=0x83, pm=False):
     return bytes([0x0b, 0x50, 0x12, 0x0a, 0x00, 0x00, state,
                   0x02 if pm else 0x01, 0x00, bcd(hh), bcd(mm), 0x00])
 
-def minute_tick(mm):
-    """The ~once-per-minute clock tick the HU emits."""
+def clock_tick(hh, mm, pm=False, state=0x01):
+    """op 0x3a -- the clock tick, which carries the WHOLE time, not just the minute.
+
+    byte 3 = hour in BCD with 0xF blanking the tens digit (1 -> 0xf1, 10 -> 0x10),
+    byte 4 = minute in BCD, byte 5 = 0x05 AM / 0x06 PM. Verified against four captures
+    at four different times, and against the Metra HDCC, which drives this frame to set
+    the iMID's clock. byte 2 is a state flag: 0x01 settled, 0x00 while the HU's clock-set
+    screen is open, 0x02 from the HDCC while its clock is being adjusted.
+
+    This is the frame to use to set the iMID clock -- it needs no menu interaction."""
     bcd = lambda v: ((v // 10) << 4) | (v % 10)
-    return bytes([0x05, 0x3a, 0x01, 0xf3, bcd(mm), 0x05])
+    return bytes([0x05, 0x3a, state,
+                  (0xf0 | hh) if hh < 10 else bcd(hh),
+                  bcd(mm), 0x06 if pm else 0x05])
+
+minute_tick = clock_tick      # old name; it only ever set the minute
 
 # ---------------------------------------------------------------- other frame types
 # Each template below is a frame captured verbatim from the stock head unit; the
@@ -126,10 +138,10 @@ def presets(labels):
         p += bytes([0x01]) + t + b'\x00' * (16 - len(t))
     return bytes(p + b'\x00' * 7)
 
-def beacon(mm=0, mode=SRC_IDLE):
+def beacon(hh=12, mm=0, pm=False, mode=SRC_IDLE):
     """The 5-frame idle beacon group, in the order the HU sends it (~40 ms apart)."""
     return [bytes.fromhex("10300000000000ffff0000000000000000"),   # t=5.078
-            minute_tick(mm),                                      # t=5.093
+            clock_tick(hh, mm, pm),                               # t=5.093
             source_mode(mode),                                    # t=5.100
             bytes.fromhex("033b0000"),                            # t=5.111
             bytes.fromhex("7160000b0000ffff" + "00"*105 + "ff")]   # t=5.118
@@ -151,8 +163,8 @@ VECTORS = [
     (clock(3, 55, 0x83),                           0x84),   # t=24.820
     (clock(3, 45, 0x83),                           0x94),   # t=28.097
     (clock(3, 54, 0xe3),                           0xe5),   # t=29.140
-    (minute_tick(55),                              0x8e),   # t=12.318
-    (minute_tick(41),                              0x9a),   # great-duet t=5.093
+    (clock_tick(3, 55),                            0x8e),   # t=12.318  3:55 AM
+    (clock_tick(3, 41),                            0x9a),   # great-duet t=5.093  3:41 AM
     # iMid, cd, fm, clock.csv -- a second CD run, then AM, then FM, then the clock
     # walked 1:28 PM -> 1:33 PM -> 12:33 PM -> 11:33 AM -> 10:33 AM.
     (nowplaying(TITLE,  "The Way is the Aim"),      0x72),   # t=21.745
@@ -169,6 +181,17 @@ VECTORS = [
     (tuner_freq(530),                               0x29),   # t=50.621  AM 530
     (tuner_freq(103500),                            0xe0),   # t=55.413  FM 103.5
     (presets(["103.5", "102.7", "104.7", "102.1", "104.5", "107.9"]), 0x3e),   # t=55.456
+    (clock_tick(1, 27, pm=True),                    0xfd),   # t=11.857  1:27 PM
+    (clock_tick(1, 28, pm=True),                    0xf2),   # t=59.514  1:28 PM
+    (clock_tick(10, 33),                            0x0b),   # t=94.675  10:33 AM -- the
+                                                             # tens digit, which proves 0xF
+                                                             # in the others is a blank
+    # iMid, HDCC - changing clock.csv -- stock HU unplugged, Metra HDCC driving the line.
+    # The HDCC sets the iMID clock with nothing but this frame.
+    (clock_tick(2, 31, state=0x02),                 0xe8),   # t=41.770  2:31 AM
+    (clock_tick(4, 31, state=0x02),                 0xee),   # t=51.361  4:31 AM
+    (clock_tick(4, 32, state=0x02),                 0xed),   # t=56.480  4:32 AM
+    (clock_tick(4, 32),                             0xee),   # t=60.850  ... after "set"
 ]
 
 # Full captured frame for "Gnosis", byte for byte, including DLE framing and padding.
@@ -190,7 +213,7 @@ def selftest():
     if wrap(b'\x10\x11') != bytes([0x10,0x02,0x10,0x10,0x11,0x10,0x03, checksum(b'\x10\x11')]):
         print("FAIL 0x10 not byte-stuffed"); bad += 1
     # byte 0 of every payload is its length (len = payload length - 1): 134/134 captured frames
-    built = [nowplaying(TITLE, "x"), clock(3, 55), minute_tick(0), source_mode(),
+    built = [nowplaying(TITLE, "x"), clock(3, 55), clock_tick(3, 0), source_mode(),
              status()] + beacon()
     for b in built:
         if b[0] + 1 != len(b):

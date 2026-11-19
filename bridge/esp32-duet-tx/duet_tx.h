@@ -81,7 +81,22 @@ static void duet_send_track(const char *title, const char *artist, const char *a
     duet_send_field(DUET_ARTIST, artist);
 }
 
-/* Clock-set frame. hh is 12-hour (1-12), mm decimal; both sent as BCD.
+/* op 0x3a -- the clock tick, which carries the WHOLE time. THIS is the frame that sets the
+ * iMID's clock; no menu interaction is needed, and it is all the Metra HDCC uses.
+ * hh is 12-hour (1-12): byte 3 is BCD with 0xF blanking the tens digit (1 -> 0xf1, 10 -> 0x10).
+ * byte 5 is 0x05 AM / 0x06 PM. Send it once a minute. */
+static void duet_send_time(uint8_t hh, uint8_t mm, int pm) {
+    uint8_t p[6] = { 0x05, 0x3a, 0x01, 0, 0, 0 };
+    uint8_t f[DUET_FRAME_MAX];
+    p[3] = (uint8_t)(hh < 10 ? (0xf0 | hh) : (((hh / 10) << 4) | (hh % 10)));
+    p[4] = (uint8_t)(((mm / 10) << 4) | (mm % 10));
+    p[5] = pm ? 0x06 : 0x05;
+    duet_put(f, duet_wrap(p, sizeof p, f));
+}
+
+/* The HU's clock-set MENU frame -- this renders the head unit's adjust-clock screen. For
+ * simply setting the time, use duet_send_time() above instead.
+ * hh is 12-hour (1-12), mm decimal; both sent as BCD.
  * pm selects the meridiem byte: 0x01 AM, 0x02 PM. */
 static void duet_send_clock(uint8_t hh, uint8_t mm, uint8_t state, int pm) {
     uint8_t p[12] = { 0x0b, 0x50, 0x12, 0x0a, 0x00, 0x00, state, 0x01, 0x00, 0, 0, 0x00 };
