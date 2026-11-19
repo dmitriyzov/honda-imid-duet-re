@@ -46,10 +46,10 @@ MIN_WIDTH = 0.25       # drop transitions that don't hold this fraction of a bit
 # Field-type numbering is per SOURCE FAMILY, and within sub-type 0x03 it is per MEDIUM:
 # a CD advertises 41/40/42, a USB mass-storage volume advertises 46/45/47.
 TYPE = {0x41: "TITLE", 0x40: "ALBUM", 0x42: "ARTIST",      # sub 0x03, CD
-        0x46: "TITLE", 0x45: "ALBUM", 0x47: "ARTIST",      # sub 0x03, USB mass storage
+        0x46: "FLD_46", 0x45: "FLD_45", 0x47: "FLD_47",      # sub 0x03, no-media state; never seen with text
         0x50: "TITLE", 0x51: "ALBUM", 0x52: "ARTIST",      # sub 0x06, iPod
         0x60: "BT_F0",  0x61: "BT_F1", 0x62: "BT_F2", 0x63: "BT_F3"}   # sub 0x09, Bluetooth
-SRC = {0x00: "off", 0x01: "tuner", 0x03: "disc/USB", 0x06: "iPod", 0x09: "BT"}
+SRC = {0x00: "off", 0x01: "tuner", 0x03: "disc", 0x06: "iPod", 0x09: "BT"}
 
 def load(path):
     with open(path) as f:
@@ -154,12 +154,13 @@ def classify(p):
         return "NOWPLAYING", "%-6s=%r%s" % (
             typ, txt, "" if txt else " (%s)" % enc)
     # Sub-type 0x03 status. Track at 11; elapsed is bytes 13-14 as 4 packed BCD digits (mmss).
-    # This source byte covers BOTH a CD and a USB mass-storage volume -- they are told apart by
-    # the field manifest at 35-37 (CD = 41 40 42, USB = 46 45 47) and by the op 0x32 beacon
-    # (0x40 only for a real disc). Byte 3 is not always 0x00, so it is not part of the match.
+    # The manifest at 35-37 is 41 40 42 for a CD with media. The other value seen, 46 45 47,
+    # comes with byte 3 = 0x10 and EVERY BCD field blanked to 0xff (no track, no elapsed) and
+    # has never carried text -- it is a NO-MEDIA state, not a populated second medium. Which
+    # source it belongs to is unproven; see reference/duet-nowplaying-protocol.md.
     if p[:3] == b'\x29\x30\x03' and len(p) >= 42:
         man = p[35:38]
-        medium = "CD" if man == b'\x41\x40\x42' else ("USB" if man == b'\x46\x45\x47' else "DISC?")
+        medium = "CD" if man == b'\x41\x40\x42' else ("EMPTY" if man == b'\x46\x45\x47' else "DISC?")
         el = bcdn(p[13:15])
         return medium + ":STATUS", "track=%s elapsed=%s:%s fields=%s%s" % (
             bcd(p[11]).lstrip('0') or '0', (el[:-2] or '0'), el[-2:],

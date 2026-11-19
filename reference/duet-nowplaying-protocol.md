@@ -527,8 +527,8 @@ sources use entirely different, non-overlapping frame sets:
 |---|---|---|---|---|---|
 | `0x00` | off / none | 16 | — | — | — |
 | `0x01` | tuner (AM/FM) | 35 | — | presets via `op 0x51` | Latin-1 |
-| `0x03` | **CD** | 42 | `41 40 42` | `41`/`40`/`42` | Latin-1 (`04`) |
-| `0x03` | **USB mass storage** | 42 | `46 45 47` | `46`/`45`/`47` | Latin-1 (`04`) |
+| `0x03` | **CD** (media present) | 42 | `41 40 42` | `41`/`40`/`42` | Latin-1 (`04`) |
+| `0x03` | **no-media state** | 42 | `46 45 47` | never seen with text | — |
 | `0x06` | **iPod** | 32 | `50 51 52` | `50`/`51`/`52` | **UTF-16BE** (`02`) |
 | `0x09` | **Bluetooth** | 44 | at 37–39 | `60`/`61`/`62`/`63` | Latin-1 (`04`), also `09` |
 
@@ -537,15 +537,40 @@ manifest and by the `op 0x32` beacon (`0x40` only for a real disc). On the head 
 `USB` / `Bluetooth` / `iPod` are reached with the same **AUX** button, and there is a single
 physical USB port.
 
-**USB (`0x03`/`46 45 47`) and iPod (`0x06`) are not the same mode**, though they share that port.
-In `… switching songs.csv` the iPhone was attached throughout, and the AUX cycle still produced
-*both*: USB held for ~3.5 s and again ~8.6 s with every text field empty, before iPod came up
-populated. Two persistent states in one cycle with one device attached, with different selector,
-frame length, manifest, field numbering and text encoding. What the device does determine is which
-of the two has **content** — an iPhone is not mass storage, so USB mode is simply blank.
-*Open:* whether the HU's menu always lists both entries or only the one matching the attached
-device. A capture with a working flash drive would settle it (and would finally catch USB mode
-carrying text).
+**On `46 45 47`, and whether a USB mode exists at all — CORRECTED 2026-11-19.**
+An earlier revision of this file called `0x03` + `46 45 47` "USB mass storage" and asserted it was
+a second populated medium sharing the source byte. **That was wrong** — it came from the capture's
+narration, not from the bytes. What the bytes actually show, in the only capture it appears in
+(4 frames, `… switching songs.csv`):
+
+```
+29 30 03 10 00 00 00 0a  ff ff ff ff ff ff ff …  00 0f 46 45 47 …
+         ^^ byte 3 = 0x10        ^^ track and elapsed both blank
+```
+versus a CD with media:
+```
+29 30 03 00 01 00 00 05  ff ff ff 09 ff f0 14 …  08 00 41 40 42 …
+         ^^ 0x00                    ^^ track 9, elapsed 0:14
+```
+Every BCD field is blanked and **no text frame in this state has ever carried a character.** So it
+is a **no-media** state, not a second medium.
+
+It is nonetheless *probably* the USB source with nothing attached, by elimination: a CD was loaded
+and playing track 9 both immediately before (t=0.056) and after (t=45.785) these frames, so the
+empty source is not the CD slot. That is inference, not proof.
+
+**No capture has ever shown a populated USB mass-storage source.** The only USB-port source
+observed carrying text is iPod (`0x06`).
+
+**Likely mode availability (user's hypothesis, unfalsified):** the HU offers `USB` only when a
+non-iPhone mass-storage device is attached, and `iPod` only when an iPhone is. With an iPhone
+plugged in, the AUX cycle is reported to be iPhone + Bluetooth only — no USB entry. That fits
+every capture: `Russian songs.csv` (iPhone attached) cycles iPod ↔ BT with no `46 45 47` at all.
+
+**The experiment that would settle it:** capture while alternating thumb drive → iPhone → thumb
+drive → iPhone *without touching the mode button*. If the source byte/manifest follows the device
+on its own, availability is device-driven. A populated `46 45 47` would also, finally, pin what
+that manifest means.
 
 The original disc/tuner pair comes with a
 different payload length and layout, so the iMID dispatches on it. The moment the user pressed
