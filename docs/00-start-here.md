@@ -9,7 +9,7 @@ An index by what you're trying to do, not by what we happened to look at.
    type byte, the checksum, worked examples. This is the thing you implement.
 2. [01-duet-imid-bridge.md](01-duet-imid-bridge.md) — the bridge plan end to end: which
    wire, what else is on the bus, the handshake and ACK rules, the presence beacon, and the open
-   questions (does the iMID need the HU's periodic traffic; the clock hour byte).
+   question (does the iMID need the HU's periodic traffic before it accepts text).
 3. [../bridge/README.md](../bridge/README.md) — the built transmit side (portable C99 +
    ESP32 sketch), the wiring, and why the metadata comes in on the **CD/USB** path rather
    than from CarPlay directly.
@@ -44,9 +44,6 @@ firmware section in [01-duet-imid-bridge.md](01-duet-imid-bridge.md).
 
 ## "I want to know what is NOT known"
 
-- The clock-set **hour** byte. Minutes are solved (BCD). The hour is a guess, because no
-  capture has ever shown that byte change — so capture the HU clock flow while **sweeping the
-  hour by several hours**, not merely at a known time.
 - An explicit "HU present" **bit** (vs. the heartbeat's mere presence) — needs a
   HU-unplugged capture to diff.
 - Whether the iMID requires the HU's periodic traffic (the ~5.15 s idle beacon group, or the
@@ -59,9 +56,20 @@ upstream, so the bridge reads the CD/USB external-display path that already carr
 [../bridge/README.md](../bridge/README.md) and the sibling
 [honda-sasanqua-re](https://github.com/dmitriyzov/honda-sasanqua-re) repo.
 
-**Solved since the last pass:** the payload pad length (71 bytes), the clock *minute* encoding
-(BCD), the frame **length/opcode** structure, and the **handshake** — the iMID initiates and
-the bridge must ACK, which supersedes "nothing must be answered".
+**Solved since the last pass:** the payload pad length (71 bytes), the frame **length/opcode**
+structure, and the **handshake** — the iMID initiates and the bridge must ACK, which supersedes
+"nothing must be answered".
+
+**Solved by `Saleae Logic captures/iMid, cd, fm, clock.csv`** (a narrated 98 s run through CD,
+AM, FM and a clock adjustment):
+- **The clock, completely.** byte 9 = hour (BCD, 12-hour), byte 10 = minute (BCD), byte 7 =
+  AM/PM (`01`/`02`), byte 6 low nibble = selected field. The hour-sweep capture asked for above
+  is the one that was taken, and it confirmed byte 9 outright.
+- **How the iMID knows the source — and it is not a mode byte.** Each source speaks its own
+  opcode family, selected by byte 2 of the `op 0x30` status frame (`0x03` disc, `0x01` tuner).
+  `op 0x32` byte 2 is only a disc indicator. Both of the hypotheses recorded earlier were
+  wrong about the mechanism, but the CD-masquerade recipe they both predicted is correct.
+- The tuner frames, incidentally: `op 0xdf` frequency (24-bit kHz), `op 0x51` preset labels.
 
 ## How to read these documents
 

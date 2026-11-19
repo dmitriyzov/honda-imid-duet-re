@@ -12,7 +12,7 @@ than anything CarPlay-specific, which is what the firmware work in the sibling
 
 - [`esp32-duet-tx/duet_tx.h`](esp32-duet-tx/duet_tx.h) — portable C99 frame builder.
   Byte-for-byte identical to captured head-unit frames (checked by
-  [`../tools/duet/duet_encode.py`](../tools/duet/duet_encode.py), 16/16 vectors).
+  [`../tools/duet/duet_encode.py`](../tools/duet/duet_encode.py), 39 checks).
 - [`esp32-duet-tx/esp32-duet-tx.ino`](esp32-duet-tx/esp32-duet-tx.ino) — flashable
   ESP32 sketch, for the permanent in-car install.
 - [`../tools/duet/duet_send.py`](../tools/duet/duet_send.py) — **run this first.** It drives
@@ -54,23 +54,42 @@ repo.
 
 ## Looking like a CD source
 
-To be a CD as far as the iMID is concerned, send what the CD source sends — in this order:
+**This is now settled.** A capture that switches CD → AM → FM shows that the source is not a
+mode byte at all: each source has its own opcode family, and **byte 2 of the `op 0x30` status
+frame is the selector** (`0x03` disc, `0x01` tuner). To be a CD as far as the iMID is
+concerned, speak the disc family — in this order:
 
-1. `0b 32 40 00 00 00 00 00 00 36 00 00` (the source/mode candidate) before any text,
-2. a status frame advertising `41 40 42` in bytes 35–37,
+1. `0b 32 40 00 00 00 00 00 00 36 00 00` (the disc indicator) before any text,
+2. a `29 30 03 …` status frame — **byte 2 = `0x03` is what selects the CD renderer**,
 3. the three text frames with types `0x41` Title / `0x40` Album / `0x42` Artist.
 
-Nothing else in the capture distinguishes the CD source on this link. The two competing
-theories of how the iMID picks a mode (an enum in `op 0x32` vs. the advertised field list)
-converge on this same recipe, so the bench test need not wait on settling them — see the
-source-code section of the protocol reference.
+Nothing else distinguishes the CD source on this link, and there is no tuner field that has to
+be suppressed — simply never sending `op 0x51`/`op 0xdf` is enough. The encoder already emits
+exactly this. See the source section of the protocol reference for the evidence.
 
 ## Still unknown on the DUET side
 
 - Whether the iMID needs the `29 30` heartbeat before accepting now-playing
   (`SEND_HEARTBEAT` in the sketch — try `0` first, it may just work).
 - Whether the iMID needs the clear-then-populate burst or accepts a bare populated frame.
-- The clock-set hour byte — see the protocol reference.
-- Whether `op 0x32` byte 2 is a source enum or a play-state (one FM→CD→XM capture).
 
-All three are answered by one bench session with the sketch in `MODE_SERIAL`.
+Both are answered by one session with [`../tools/duet/duet_send.py`](../tools/duet/duet_send.py)
+and a USB-TTL adapter — no microcontroller required. Everything else on the DUET side is
+decoded; the clock (hour and AM/PM) and the source question are both closed.
+
+## Choosing the USB-TTL adapter
+
+The jumper is the part that matters, and it is easy to buy the wrong board:
+
+- On the common **CP2102** boards, the `3.3V` and `5V` pins are **power rails, not a logic-level
+  selector** — `TXD`/`RXD` are fixed at 3.3 V. Workable, but `RXD` is not 5 V-tolerant
+  (absolute max VDD+0.3 ≈ 3.6 V), so if the iMID drives 5 V it needs a divider (10 k from the
+  iMID, 20 k to ground) or at least a 1–10 kΩ series resistor.
+- An **FT232RL** board with a `3.3V/5V` jumper really does switch VCCIO, so TX swings a true
+  5 V and RXD becomes 5 V-tolerant. It is also driverless on macOS, where CP210x and CH340
+  both want a vendor driver.
+
+**Measure first.** Key on, multimeter on the stock HU's `DUET_TX`: DUET idles high, so it reads
+~3.3 V or ~5 V. At 3.3 V a plain CP2102 is fine as-is. At 5 V, use the FTDI board or add the
+divider — and treat "stage 1 shows nothing" as possibly a level problem rather than a protocol
+one.

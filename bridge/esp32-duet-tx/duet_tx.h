@@ -81,12 +81,12 @@ static void duet_send_track(const char *title, const char *artist, const char *a
     duet_send_field(DUET_ARTIST, artist);
 }
 
-/* Clock-set frame. hh/mm decimal, sent as BCD.
- * CAUTION: byte 9 is read as the hour, but no capture has ever shown it change.
- * See the clock section of reference/duet-nowplaying-protocol.md before using this. */
-static void duet_send_clock(uint8_t hh, uint8_t mm, uint8_t state) {
+/* Clock-set frame. hh is 12-hour (1-12), mm decimal; both sent as BCD.
+ * pm selects the meridiem byte: 0x01 AM, 0x02 PM. */
+static void duet_send_clock(uint8_t hh, uint8_t mm, uint8_t state, int pm) {
     uint8_t p[12] = { 0x0b, 0x50, 0x12, 0x0a, 0x00, 0x00, state, 0x01, 0x00, 0, 0, 0x00 };
     uint8_t f[DUET_FRAME_MAX];
+    p[7]  = pm ? 0x02 : 0x01;
     p[9]  = (uint8_t)(((hh / 10) << 4) | (hh % 10));
     p[10] = (uint8_t)(((mm / 10) << 4) | (mm % 10));
     duet_put(f, duet_wrap(p, sizeof p, f));

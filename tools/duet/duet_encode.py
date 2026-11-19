@@ -57,13 +57,15 @@ def track(title="", artist="", album=""):
     return [nowplaying(TITLE), nowplaying(ALBUM), nowplaying(ARTIST),
             nowplaying(TITLE, title), nowplaying(ALBUM, album), nowplaying(ARTIST, artist)]
 
-def clock(hh, mm, state=0x83):
-    """Clock-set frame. hh/mm are decimal; they go on the wire as BCD.
+def clock(hh, mm, state=0x83, pm=False):
+    """Clock-set frame. hh is 12-hour (1-12), mm decimal; both go on the wire as BCD.
 
-    UNCONFIRMED: byte 9 is read as the hour here, but no capture has ever shown it
-    change -- see the clock section of the protocol reference before relying on this."""
+    Byte 7 is the meridiem: 0x01 AM, 0x02 PM. Confirmed by a capture that walked the
+    hour 1 PM -> 12 PM -> 11 AM -> 10 AM; byte 7 flipped 02 -> 01 at the 12 PM/11 AM
+    crossing while byte 9 tracked the displayed hour."""
     bcd = lambda v: ((v // 10) << 4) | (v % 10)
-    return bytes([0x0b, 0x50, 0x12, 0x0a, 0x00, 0x00, state, 0x01, 0x00, bcd(hh), bcd(mm), 0x00])
+    return bytes([0x0b, 0x50, 0x12, 0x0a, 0x00, 0x00, state,
+                  0x02 if pm else 0x01, 0x00, bcd(hh), bcd(mm), 0x00])
 
 def minute_tick(mm):
     """The ~once-per-minute clock tick the HU emits."""
@@ -74,27 +76,55 @@ def minute_tick(mm):
 # Each template below is a frame captured verbatim from the stock head unit; the
 # comment gives the capture timestamp. Only the named fields are substituted.
 
-SRC_CD   = 0x40      # op 0x32 byte 2 while the CD was the source
-SRC_IDLE = 0x30      # ... and outside that span
+# op 0x32 byte 2 is 0x40 exactly while a disc is the source and 0x30 for everything
+# else -- radio off, AM and FM all send 0x30. It is a disc indicator, not a source enum:
+# the source itself is carried by which opcode family the HU speaks (see status()).
+SRC_CD   = 0x40
+SRC_IDLE = 0x30
 
 def source_mode(mode=SRC_CD):
-    """op 0x32 -- the source/mode candidate. Send before the text it applies to."""
+    """op 0x32 -- the beacon's disc-indicator frame. Send before the text it applies to."""
     p = bytearray(bytes.fromhex("0b3230000000000000360000"))   # great-duet t=5.100
     p[2] = mode
     return bytes(p)
 
 def status(track=1, elapsed=0, fields=(0x41, 0x40, 0x42)):
-    """op 0x30 len 42 -- media status, ~1 s while a source plays.
+    """op 0x30 len 42 -- disc status, ~1 s while a disc plays.
 
-    Template is the steady-state frame at great-duet t=16.579 (no track-boundary
-    flags set). bytes 35-37 advertise the field types this source offers."""
+    Byte 2 = 0x03 is the source selector: this frame, plus op 0x50 text, is what makes
+    the iMID render a CD. Template is the steady-state frame at great-duet t=16.579
+    (no track-boundary flags set). bytes 35-37 advertise the fields this source offers.
+
+    elapsed is in seconds and goes out as 4 packed BCD digits across bytes 13-14,
+    mm then ss, with 0xF blanking the leading digit (0:11 -> f0 11). Byte 41 varies
+    between captures by a few counts and is not understood; it is left at the template
+    value, which the iMID evidently does not mind."""
+    bcd = lambda v: ((v // 10) << 4) | (v % 10)
     p = bytearray(bytes.fromhex(
         "2930030001000005ffffff03fff00800000012007134ffff"
         "00000000000000ffff0800414042000000f2"))
-    p[11] = track & 0xff
-    p[14] = elapsed & 0xff
+    mm, ss = divmod(max(0, elapsed), 60)
+    p[11] = bcd(track % 100)
+    p[13] = bcd(mm % 100) if mm >= 10 else (0xf0 | (mm % 10))
+    p[14] = bcd(ss)
     p[35:38] = bytes(fields)
     return bytes(p)
+
+# ------------------------------------------------- tuner frames (reference only)
+# The bridge does not need these -- it masquerades as a disc -- but they pin down how
+# the HU says "AM"/"FM", which is what proves the disc family is the right one to copy.
+
+def tuner_freq(khz):
+    """op 0xdf -- the tuned frequency as a 24-bit value in kHz (AM 530, FM 103500)."""
+    return bytes([0x0a, 0xdf, 0x01, 0x00, 0x01]) + int(khz).to_bytes(3, 'big') + b'\xff\xff\xff'
+
+def presets(labels):
+    """op 0x51 -- the six preset labels, each a 17-byte record: 01 + 16 bytes of ASCII."""
+    p = bytearray([0x71, 0x51, 0x01, 0x00, 0x00])
+    for i in range(6):
+        t = (labels[i] if i < len(labels) else "").encode('latin1')[:16]
+        p += bytes([0x01]) + t + b'\x00' * (16 - len(t))
+    return bytes(p + b'\x00' * 7)
 
 def beacon(mm=0, mode=SRC_IDLE):
     """The 5-frame idle beacon group, in the order the HU sends it (~40 ms apart)."""
@@ -123,6 +153,22 @@ VECTORS = [
     (clock(3, 54, 0xe3),                           0xe5),   # t=29.140
     (minute_tick(55),                              0x8e),   # t=12.318
     (minute_tick(41),                              0x9a),   # great-duet t=5.093
+    # iMid, cd, fm, clock.csv -- a second CD run, then AM, then FM, then the clock
+    # walked 1:28 PM -> 1:33 PM -> 12:33 PM -> 11:33 AM -> 10:33 AM.
+    (nowplaying(TITLE,  "The Way is the Aim"),      0x72),   # t=21.745
+    (nowplaying(TITLE,  "Call of the Towers"),      0x18),   # t=30.668
+    (nowplaying(TITLE,  "And I Shall Find My Home (live)"), 0x33),   # t=39.993
+    (nowplaying(ALBUM,  "Songs of Power"),          0x53),   # t=30.713
+    (nowplaying(ARTIST, "Imperial Age"),            0x05),   # t=30.758
+    # Cross-capture check: the great-duet template rebuilds a frame from this capture.
+    (status(9, 9),                                  0x13),   # t=47.964  track 9, 0:09
+    (clock(1, 28, 0x01, pm=True),                   0x7a),   # t=67.118
+    (clock(12, 33, 0xc2, pm=True),                  0xb1),   # t=84.891  hour down
+    (clock(11, 33, 0xc2),                           0xb1),   # t=85.651  ... crossed to AM
+    (clock(10, 33, 0xc2),                           0xb0),   # t=89.726
+    (tuner_freq(530),                               0x29),   # t=50.621  AM 530
+    (tuner_freq(103500),                            0xe0),   # t=55.413  FM 103.5
+    (presets(["103.5", "102.7", "104.7", "102.1", "104.5", "107.9"]), 0x3e),   # t=55.456
 ]
 
 # Full captured frame for "Gnosis", byte for byte, including DLE framing and padding.

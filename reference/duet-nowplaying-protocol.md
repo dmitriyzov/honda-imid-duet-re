@@ -4,12 +4,16 @@ How the Honda head unit sends **Title / Album / Artist** to the 2012–14 iMID o
 line. Decoded from logic-analyzer captures of the proven combo (stock HU playing a CD, iMID
 showing the text), with known track titles as the crib.
 
-Confidence: **Verified** — every frame in every capture now checksums clean (128/128 across the
-three usable captures), the ASCII matches the crib, and the frame builder in
+Confidence: **Verified** — every frame in every capture checksums clean (276/276 across the
+four usable captures), the ASCII matches the crib, and the frame builder in
 [../bridge/esp32-duet-tx/duet_tx.h](../bridge/esp32-duet-tx/duet_tx.h) reproduces captured
 frames byte for byte.
 
 Source captures (not in this repo — in the parent `CR-V Radio/` directory):
+- `Saleae Logic captures/iMid, cd, fm, clock.csv` — **the decisive one.** 98 s with a narrated
+  timeline: key on, CD (three tracks of "Songs of Power"), AM, FM 103.5 "KTU", then setup →
+  adjust clock walking 1:28 PM → 1:33 PM → 12:33 PM → 11:33 AM → 10:33 AM. 148 frames.
+  This capture settles the **source question** and the **clock hour/AM-PM** outright.
 - `great-duet-capture.csv` — the breakthrough. Tracks "The Legacy of Atlantis" → "Gnosis" →
   "Windborn", album "Songs of Power", artist "Imperial Age". 66 frames.
 - `key in, key on, adjust clock.csv` — the HU "setup → adjust clock" flow. 53 frames.
@@ -86,7 +90,7 @@ DLE STX                        DLE ETX
 checksum = 0x13  XOR  (XOR of every payload byte)
 ```
 (payload = the de-stuffed bytes between `10 02` and `10 03`; padding `00`s don't affect it).
-Verified on all 128 frames across the three usable captures, and on every frame type — not just
+Verified on all 276 frames across the four usable captures, and on every frame type — not just
 now-playing.
 
 ## Now-playing payload — **length solved**
@@ -166,12 +170,15 @@ The other iMID frame, op `0xd7` (`08 d7 00 00 05 00 00 00 00`), was sent once at
 
 All HU→iMID, all DLE/STX/ETX, same 19,200 8N1, same checksum.
 
-## `29 30` — media status, **not** a presence heartbeat — 42-byte payload
+## `29 30 03` — **disc** status, not a presence heartbeat — 42-byte payload
 ```
-29 30 03 00 01 00 00 05 ff ff ff <trk> ff f0 <sec> 00 00 00 12 00 71 34 ff ff
+29 30 03 00 01 00 00 05 ff ff ff <trk> <-elapsed-> 00 00 00 12 00 71 34 ff ff
 00 00 00 00 00 00 00 ff ff 08 <bnd> 41 40 42 00 <chg> <xx> <ctr>
- ^0                    ^11      ^14                 ^34 ^35..37   ^39 ^40 ^41
+ ^0     ^2             ^11   ^13 ^14                ^34 ^35..37   ^39 ^40 ^41
 ```
+**byte 2 = `0x03` is the source selector.** The tuner's status frame is the same opcode with
+byte 2 = `0x01` and a different length and layout — see the source section below. This frame
+plus `op 0x50` text *is* what makes the iMID render a CD.
 ⚠ **This frame is not the "HU present" signal, and it does not carry the clock.** Both of
 those were earlier guesses from the media capture alone; the key-on capture refutes them. See
 the idle beacon below.
@@ -184,9 +191,13 @@ the idle beacon below.
   t≈28.8. Across all 32 status frames, the only bytes that change at all are bytes 11, 14, 34,
   39, 40 and 41 — and none of them moves at the rollover. The time goes out in the separate
   op-`0x3a` minute frame instead.
-- **byte 11** = track index — steps 03 → 04 → 05 at each track change. **Verified.**
-- **byte 14** = elapsed seconds in the track — counts up, resets to 00 at each change.
-  **Verified.**
+- **byte 11** = track index — steps 03 → 04 → 05, and 07 → 08 → 09 in the new capture, at each
+  track change. **Verified.** BCD (no value above 9 has been observed, but everything else
+  numeric on this link is BCD).
+- **bytes 13–14 = elapsed time, four packed BCD digits `mmss`**, with `0xF` blanking the leading
+  digit — `f0 11` is 0:11. **Verified.** An earlier note called byte 14 "elapsed seconds" read
+  as plain hex; the new capture disproves that, because the byte steps `09` → `10` and
+  `0x19` → `0x20`, skipping `0x0a`–`0x0f`. It resets to `f0 00` at each track change.
 - **byte 34** = `0x0f` in the frame at a track boundary, `00` otherwise. **Verified.**
 - **bytes 35–37** = `41 40 42` — the now-playing **type codes this source offers**, i.e. the
   frame advertises Title/Album/Artist availability. **Inferred** (they are exactly the three
@@ -209,10 +220,15 @@ When **no source is playing**, the HU sends a group of five frames every **~5.15
 ```
 all inside ~40 ms, each ACKed by the iMID. Measured gaps: 5.166 s and 5.144 s.
 
+**It also fires on every source change,** off-schedule: in `iMid, cd, fm, clock.csv` a group
+goes out within ~30 ms of each of CD-on, AM, FM and leaving the clock menu. So it is "every
+~5.15 s while idle, plus immediately on any state change", not a pure timer.
+
 **The beacon and the media status are mutually exclusive.** In `great-duet-capture.csv` the
 beacon fires at t=5.08 (before playback), then not again until t=33.68 — a 28.6 s hole that is
-exactly the media-status span. In the clock capture, with no media, the beacon runs throughout
-and the status never appears. So the HU is always saying "I'm here", in one of two ways
+exactly the media-status span. `iMid, cd, fm, clock.csv` repeats the pattern with a 31.6 s hole
+(18.93 → 50.63) covering its CD span. In the clock capture, with no media, the beacon runs
+throughout and the status never appears. So the HU is always saying "I'm here", in one of two ways
 depending on whether something is playing.
 
 This is what makes the iMID defer its own clock-adjust menu (the two-menu behaviour owners
@@ -222,37 +238,33 @@ report): the beacon carries the minute every ~5 s, so the HU is visibly the cloc
 now-playing. The beacon is the cheaper guess if it turns out to be needed — five fixed frames,
 only the minute varying.
 
-## `0b 50 12 0a` clock-set — **minutes Verified, hour Inferred**
+## `0b 50 12 0a` clock-set — **fully Verified**
 Sent by the HU "setup → adjust clock" flow. 12-byte payload:
 ```
-0b 50 12 0a 00 00 <state> 01 00 <hh?> <mm> 00
- ^0                   ^6        ^9   ^10
+0b 50 12 0a 00 00 <state> <ap> 00 <hh> <mm> 00
+ ^0                   ^6     ^7      ^9   ^10
 ```
 - **byte 10 = minutes, BCD.** **Verified twice over.** The capture shows it walk
   `0x55 54 53 52 51 50 49 48 47 46 45` as the user turned the clock down, then back up to
   `0x54` — a clean BCD decrement/increment, never a hex one. Independently, the `05 3a` minute
   frames below carried `0x55` in the same capture at the same moment, and `0x34` / `0x41` /
   `0x42` in the other captures — four distinct values, all valid BCD, none above `0x59`.
-- **byte 6 = edit state**, a bitfield. **Inferred**, but self-consistent across all 26 frames:
+- **byte 9 = hour, BCD, 12-hour (01–12).** **Verified.** The new capture walks the hour down
+  1 → 12 → 11 → 10 and byte 9 follows exactly: `01` → `12` → `11` → `10`, matching the
+  displayed time at every step. This also retires the old "byte 9 might be a field tag"
+  reading, and retroactively confirms that `key in, key on, adjust clock.csv` was taken at
+  **3:55 AM**.
+- **byte 7 = meridiem: `0x01` AM, `0x02` PM.** **Verified.** It is `02` through 1:28 PM and
+  12:33 PM, and flips to `01` in the very frame that shows 11:33 AM — i.e. exactly at the
+  12 PM → 11 AM crossing, and nowhere else in 98 s.
+- **byte 6 = edit state**, a bitfield. **Verified** across 51 frames in two captures:
   - `0x80` = editing, `0x40` = adjust in progress, `0x20` = direction is *up*
-  - so `0x83` = field selected, idle · `0xc3` = adjusting **down** · `0xe3` = adjusting **up**
-  - low nibble is `3` throughout; it steps `01 → 02 → 03` on entry to the menu, which reads
-    more like a menu-entry step counter than a field index.
-- **byte 9 = hour — Inferred only, do not trust.** It is `0x03` in every frame of the only
-  capture, which decodes as 03:55 → 03:45 → 03:54 and is internally consistent. But nothing
-  has ever been seen to *change* it, so an equally valid reading is "field tag `03` = the
-  minute field" (compare the `04` text tag in now-playing frames), with the hour living in a
-  frame we have not captured. **This is the one thing a single capture would settle** — see
-  below.
+  - so `0x82`/`0x83` = field selected, idle · `0xc2` = adjusting **down** · `0xe3` = **up**
+  - **low nibble is the selected field: `2` = hour, `3` = minute.** The new capture shows it
+    sitting at `3` while the minutes were scrolled and at `2` while the hours were, which the
+    single-capture note had mistaken for a constant. `01` and `05` also appear, on entry to and
+    exit from the menu.
 - Confirms the **HU owns the clock**, which is why the Metra HDCC/AXHN-1 exists.
-
-### The capture that settles the hour
-Not "a capture at a known time" — that is ambiguous, because a constant byte and an hour byte
-look identical when the hour never changes. Instead: **capture the HU's setup → adjust clock
-flow while deliberately sweeping the HOUR** by several hours (e.g. 3 → 9), noting the displayed
-time. Then either byte 9 sweeps with it (hour confirmed, BCD) or some other byte does (and byte
-9 is a field tag). 60 seconds of capture, one probe on DUET_RX, and the clock side is closed.
-Sweeping across 12 → 1 in the same run also reveals the AM/PM handling.
 
 ## `05 3a` minute tick — **newly identified**
 ```
@@ -267,66 +279,92 @@ Sweeping across 12 → 1 in the same run also reveals the AM/PM handling.
   right should send this frame once a minute regardless of what else it is doing.
 - byte 2 = `01` normally, goes `00` at the moment the clock-set flow starts. **Inferred** as an
   "authoritative / being edited" flag.
-- byte 3 = `f3` and byte 5 = `05` are constant in every capture. If the hour is anywhere in
-  this frame it is one of these, but neither moved — and all three captures appear to be from
-  the same hour (minutes 34 → 41/42 → 55, increasing), so a constant and an hour are
-  indistinguishable here. The hour-sweep capture above resolves this too.
+- byte 3 = `f3` and byte 5 = `05` are constant in all four captures, **including one taken at
+  1:28 PM and one at 3:55 AM** — so neither is the hour, and this frame carries the minute
+  only. The hour travels in the clock-set frame above.
 
-## How the iMID knows the source (CD vs FM vs XM) — **one strong candidate, not confirmed**
+## How the iMID knows the source (CD vs AM vs FM) — **SOLVED**
 
-Every capture we have is CD-or-nothing, so no byte can be *proved* to be a source code. But one
-moves at exactly the right moments and nothing else does.
+**There is no mode byte. The source is carried by *which opcode family the HU speaks*.** The
+`iMid, cd, fm, clock.csv` capture switches CD → AM → FM with a probe on the line, and the two
+sources use entirely different, non-overlapping frame sets:
 
-**`op 0x32` byte 2** — the `0b 32 <xx> 00 00 00 00 00 00 36 00 00` frame in the beacon group:
+| | **disc** | **tuner (AM/FM)** |
+|---|---|---|
+| status frame | `op 0x30`, len **42**, `29 30 **03**` | `op 0x30`, len **35**, `22 30 **01**` |
+| text frame | `op 0x50` sub-type `0x03` — title/album/artist | `op 0x51` — the six preset labels |
+| extra | — | `op 0xdf` — the tuned frequency |
 
+**Byte 2 of `op 0x30` is the source selector** — `0x03` disc, `0x01` tuner — and it comes with a
+different payload length and layout, so the iMID dispatches on it. The moment the user pressed
+AM/FM, the HU stopped sending `29 30 03` and `op 0x50` text entirely and started sending
+`22 30 01`, `op 0x51` and `op 0xdf`. Nothing gradual, no shared mode field.
+
+This closes the question the old version of this section left open, and it corrects both of the
+hypotheses it floated:
+
+- **`op 0x32` byte 2 is not a source enum.** It is `0x40` only while a disc is the source and
+  `0x30` for everything else — radio off, AM *and* FM all send `0x30`. So it is a **disc
+  indicator**, and the predicted `0x10`/`0x20`/`0x50`/`0x60` values for other sources do not
+  exist. (It was never going to be an enum: a 2-value field across 3 observed sources.)
+- **The "advertised field list" hypothesis is also wrong**, at least as the mechanism. Status
+  bytes 35–37 stay `41 40 42` and the tuner frame has no equivalent field at all — it has its
+  own fixed layout instead. The iMID is not rendering from a field list; it has one renderer
+  per source family.
+
+### What this means for masquerading as CD — **the recipe is unchanged, and now confirmed**
+
+The practical conclusion survives intact, and is now proven rather than hedged: **to look like a
+CD, speak the disc family.** That is exactly what the encoder already emits.
+
+1. `29 30 03 …` status (byte 2 = `0x03`) — this is the part that selects the CD renderer,
+2. the three `op 0x50` text frames with types `0x41`/`0x40`/`0x42`,
+3. `0b 32 40 …` in the beacon group, so the disc indicator agrees with the rest.
+
+There is nothing else in the capture that distinguishes the CD source, and no tuner-only field
+that has to be suppressed — simply never sending `op 0x51`/`op 0xdf` is sufficient.
+
+# Tuner frames
+
+Not needed by the bridge, but documented because they are what *proved* the disc family is the
+right thing to copy. Both are checksum-verified by builders in the reference encoder.
+
+## `op 0xdf` — tuned frequency — **Verified**
 ```
- 5.100   0b 32 30 …      before playback
- 8.629   now-playing clears  (Title, Album, Artist)
- 8.771   0b 32 40 …      <-- changes here, between the clears and the text
- 8.897   now-playing text    (Title, Album, Artist)
-         … 25 s of CD, three track changes, op 0x32 never sent again …
-33.580   status frame with the change-pending bit set
-33.703   0b 32 30 …      <-- changes back
+0a df 01 00 01 <--- kHz, 24-bit big-endian --->  ff ff ff
+ ^0                 ^5   ^6   ^7
 ```
+- AM 530 kHz → `00 02 12` (= 530). FM 103.5 MHz → `01 94 4c` (= 103500). Both exact.
+- `00 00 00` is sent at band transitions (blank); `ff ff ff` appears while seeking (no lock).
+- Byte 5 doubles as a band indicator only incidentally — it is just the high byte of the kHz
+  value, which is `00` for every AM frequency and `01` for every FM one.
 
-It takes the value `0x40` for exactly the span the CD was the source, `0x30` outside it, and it
-is **not** re-sent at any of the three track changes — so it tracks the *source*, not the track
-and not the play position. The source announcement also arrives *before* the text it applies
-to, which is the order you would design.
+## `op 0x51` — preset labels — **Verified**
+```
+71 51 01 00 00  [ 01 <16 bytes ASCII, NUL-padded> ] x6  00 00 00 00 00 00 00
+ ^0                ^5                                    ^107
+```
+Six 17-byte records, 114-byte payload. The capture reads them straight out:
+AM `" 530" " 600" "1060" "1400" "1620" "1620"`, FM `"103.5" "102.7" "104.7" "102.1" "104.5"
+"107.9"` — the car's actual presets. A record of `"0"` in all six slots is sent once at the
+band switch, before the real list.
 
-Read as a **source enum in the high nibble** (`3` → whatever preceded/followed the CD, `4` →
-CD), this predicts the other sources take `0x10`/`0x20`/`0x50`/`0x60`. That is a guess from two
-values.
-
-**The caveat that matters:** `0x30` is only "CD" by elimination if we know what the radio was
-actually on at t=5 s and t=33.7 s. If it was on FM, then `0x30` = FM and byte 2 is settled. If
-it was off/standby, then byte 2 might be a play-state (`0x40` = playing) rather than a source
-enum, and the source would live elsewhere. One sentence of recollection, or one FM→CD→XM
-capture, decides it.
-
-### The competing hypothesis — the iMID may not need a source code at all
-
-**bytes 35–37 of the status frame are `41 40 42`** — exactly the Title/Album/Artist type codes,
-which the HU then sends. That reads as the source *advertising which fields it offers*. If the
-iMID renders from the advertised field set rather than from an enum, then an FM source would
-advertise different type codes (station name, frequency, PTY) and the display would follow
-automatically. In that model there is no "mode byte" to find.
-
-Both hypotheses are checked by the same capture: **switch FM → CD → XM with a probe on
-DUET_RX.** Watch `op 0x32` byte 2, status bytes 35–37, and whether any new `op 0x50` type bytes
-appear beyond `0x40`/`0x41`/`0x42`.
-
-### What this means for masquerading as CD
-
-Favourably, the two hypotheses converge on the same recipe, so the bench test doesn't have to
-wait for the answer. To look like a CD source, send what the CD source sends:
-
-1. `0b 32 40 00 00 00 00 00 00 36 00 00` before the text,
-2. a status frame advertising `41 40 42`, and
-3. the three `op 0x50` text frames with types `0x41`/`0x40`/`0x42`.
-
-That is the entire observable behaviour of the CD source on this link — there is nothing else
-in the capture that distinguishes it.
+## `22 30 01` — tuner status — **mostly decoded**
+```
+22 30 01 <b3> 00 <b5> 00 <b7> <b8> <-- freq BCD --> ff <tag> <8 bytes ASCII> 00 <sig> …
+ ^0     ^2                              ^9 ^10 ^11      ^13   ^14..21            ^23
+```
+- **bytes 9–11 = the tuned frequency as four packed BCD digits, `0xF` = blank.** **Verified.**
+  `ff 53 0f` → `_530_` (AM 530), `f1 03 5f` → `_1035_` (FM 103.5). At the end of the capture it
+  steps `_1037_` → `_1039_` as the HU sought upward, which confirms **103.9 did come on** after
+  the recording stopped.
+- **bytes 14–21 = 8 characters of display text**, space-padded, alternating between the station
+  name and the frequency: `"KTU -   "`, `"KTU     "`, `"103.5   "`. Byte 13 tags which
+  (`0x02`/`0x03`); `0x00` with an empty text field means "nothing to show yet".
+- byte 23 climbs `0x4e` → `0x4f` → `0x50` as the tuner locked during the seek. Reads as signal
+  strength. **Inferred.**
+- byte 3 = `05` on AM, `00` on FM; byte 5 = `00` on AM, `0x22` on FM. Band/mode flags,
+  undecoded.
 
 ## Undecoded frames
 Seen on the same wire, checksums all clean, payloads stable across captures:
@@ -334,11 +372,11 @@ Seen on the same wire, checksums all clean, payloads stable across captures:
 | Header | Len | Payload | Notes |
 |---|---|---|---|
 | `10 30` | 17 | `10 30 00 00 00 00 00 ff ff 00 …` | byte 15 goes `00`→`80` once at a source change |
-| `0b 32 30` / `0b 32 40` | 12 | `0b 32 <30\|40> 00 00 00 00 00 00 36 00 00` | byte 2 = the **source/mode candidate**, see above; byte 9 = `36` constant in all captures (so *not* a clock field) |
+| `0b 32 30` / `0b 32 40` | 12 | `0b 32 <30\|40> 00 00 00 00 00 00 36 00 00` | byte 2 = **disc indicator**: `0x40` disc, `0x30` everything else (off, AM, FM). Not a source enum — see above. byte 9 = `36` constant in all captures (so *not* a clock field) |
 | `03 3b` | 4 | `03 3b 00 00` | always identical |
 | `71 60` | 114 | `71 60 00 0b 00 00 ff ff 00 …` | all-zero body; a table/capability block? |
 | `07 30 12` | 8 | `07 30 12 00 00 00 00 00` | once, at the start of the clock flow |
-| `14 50 12` | 21 | `14 50 12 00 00 00 00 02 00 00 00 01 00 ff 0a ff 00 ff ff ff ff` | once, at the start of the clock flow |
+| `14 50 12` | 21 | `14 50 12 00 00 00 00 02 00 00 00 04 00 ff 02 ff …` | setup-menu rendering; `op 0x50` sub-type `0x12` is the **menu** family, of which the clock (`byte 3 = 0x0a`) is one screen. `0d 50 12` (14 bytes) interleaves with it as the user scrolls |
 
 None of these are needed to display now-playing text.
 
@@ -350,7 +388,10 @@ The spec above is executable, and both implementations are checked against the c
 
 - [../tools/duet/duet_encode.py](../tools/duet/duet_encode.py) — reference encoder. Run it with
   no arguments for a self-test that rebuilds captured frames and asserts every byte, padding
-  and checksum included (16/16 vectors pass).
+  and checksum included (**39 checks, 0 failures**). One of them is a cross-capture check: the
+  status template taken from `great-duet-capture.csv` rebuilds a frame from
+  `iMid, cd, fm, clock.csv` byte for byte, which is good evidence the template is not
+  overfitted to one recording.
 - [../bridge/esp32-duet-tx/duet_tx.h](../bridge/esp32-duet-tx/duet_tx.h) — portable C99 frame
   builder, same vectors, for the MCU.
 - [../bridge/esp32-duet-tx/esp32-duet-tx.ino](../bridge/esp32-duet-tx/esp32-duet-tx.ino) —

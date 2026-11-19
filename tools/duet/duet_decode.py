@@ -9,8 +9,18 @@ Checksum: 0x13 XOR (XOR of all payload bytes).
 
 Every payload is <len> <op> <data...> where len = the number of bytes after it
 (so len+1 == payload length -- holds for 134/134 captured frames) and op is the message
-opcode. op 0x50 = display/info (sub-type at byte 2: 0x03 now-playing text, 0x12 clock),
+opcode. op 0x50 = display/info (sub-type at byte 2: 0x03 now-playing text, 0x12 setup menu),
 op 0x30 = status, op 0x3a = minute tick, op 0xd4/0xd7 = iMID -> HU.
+
+THE SOURCE (CD / AM / FM) IS NOT A MODE BYTE -- it is which opcode family the HU uses.
+  disc:  op 0x30 len 42 "29 30 03"  + op 0x50/0x03 now-playing text (title/album/artist)
+  tuner: op 0x30 len 35 "22 30 01"  + op 0x51 preset list + op 0xdf tuned frequency
+Byte 2 of op 0x30 is the source selector (0x03 disc, 0x01 tuner). So to make the iMID
+render as a CD it is enough to speak the disc family; there is nothing else to set.
+
+Numbers on this link are BCD, and 0xF is a blank digit: a 4-digit field like the tuned
+frequency or the elapsed time is two bytes of packed BCD, e.g. ff 53 0f -> "_530_" (AM
+530 kHz) and f1 03 5f -> "_1035_" (FM 103.5).
 
 Now-playing payload: 46 50 03 01 00 <type> 04 <ASCII text> <00 pad>, always 71 bytes.
          type 0x41=Title, 0x40=Album, 0x42=Artist (type with no 04/text = clear that field).
@@ -97,6 +107,14 @@ def checksum(payload):
 def bcd(b):
     return "%d%d" % (b >> 4, b & 0xf) if (b >> 4) < 10 and (b & 0xf) < 10 else "??(%02x)" % b
 
+def bcdn(bs):
+    """Packed BCD across several bytes, with 0xF meaning 'blank digit'."""
+    out = ""
+    for b in bs:
+        for n in (b >> 4, b & 0xf):
+            out += "" if n == 0xf else str(n)
+    return out
+
 # iMID -> HU opcodes, seen only in the key-on capture.
 RX_OPS = {0xd4: "POLL", 0xd7: "REPORT"}
 
@@ -107,17 +125,44 @@ def classify(p):
         typ = TYPE.get(p[5], "FIELD_%02x" % p[5])
         txt = p[7:].split(b'\x00')[0].decode('latin1') if len(p) > 7 and p[6] == 0x04 else ""
         return "NOWPLAYING", "%-6s=%r%s" % (typ, txt, "" if txt else " (clear)")
+    # Disc status. Track at 11; elapsed is bytes 13-14 as 4 packed BCD digits (mmss).
     if p[:4] == b'\x29\x30\x03\x00' and len(p) >= 42:
-        return "STATUS", "track=%d elapsed=%ds fields=%s%s" % (
-            p[11], p[14], p[35:38].hex(' '), "  CHANGING" if p[39] & 0x80 else "")
+        el = bcdn(p[13:15])
+        return "CD:STATUS", "track=%s elapsed=%s:%s fields=%s%s" % (
+            bcd(p[11]).lstrip('0') or '0', (el[:-2] or '0'), el[-2:],
+            p[35:38].hex(' '), "  CHANGING" if p[39] & 0x80 else "")
+    # Tuner status. Frequency at 9-11 (packed BCD, 0xF blank); 8 ASCII chars at 14-21.
+    if p[:3] == b'\x22\x30\x01' and len(p) >= 24:
+        txt = p[14:22].decode('latin1').rstrip('\x00 ')
+        return "FM:STATUS", "freq=%-5s text=%-10r sig=%d tag=%02x" % (
+            bcdn(p[9:12]), txt, p[23], p[13])
+    # Tuned frequency, as a 24-bit value in kHz (AM 530 -> 000212, FM 103.5 -> 01944c).
+    if len(p) == 11 and p[1] == 0xdf:
+        v = int.from_bytes(p[5:8], 'big')
+        if v == 0 or v == 0xffffff:
+            return "FM:FREQ", "(blank)" if v == 0 else "(off)"
+        return "FM:FREQ", "%d kHz = %s" % (v, "%.1f MHz" % (v / 1000.0) if v > 20000 else "AM")
+    # Preset list: six 17-byte records, each 01 + 16 bytes of NUL-padded ASCII.
+    if len(p) == 114 and p[1] == 0x51:
+        r = [p[5 + 17 * i + 1: 5 + 17 * i + 17].split(b'\x00')[0].decode('latin1')
+             for i in range(6)]
+        return "FM:PRESETS", " ".join("%d=%s" % (i + 1, v or "-") for i, v in enumerate(r))
+    # Setup menu. Sub-type 0x12; byte 3 picks the screen, 0x0a being the clock.
     if p[:4] == b'\x0b\x50\x12\x0a' and len(p) >= 12:
         f = p[6]
-        return "CLOCK", "%s:%s  state=%02x [%s%s%s sel=%d]" % (
-            bcd(p[9]), bcd(p[10]), f,
+        return "CLOCK", "%s:%s %s  state=%02x [%s%s%s sel=%s]" % (
+            bcd(p[9]).lstrip('0') or '0', bcd(p[10]),
+            {1: "AM", 2: "PM"}.get(p[7], "?%02x" % p[7]), f,
             "edit " if f & 0x80 else "", "adjust " if f & 0x40 else "",
-            "up" if f & 0x20 else ("down" if f & 0x40 else ""), f & 0x0f)
+            "up" if f & 0x20 else ("down" if f & 0x40 else ""),
+            {2: "hour", 3: "min"}.get(f & 0x0f, f & 0x0f))
+    if len(p) > 2 and p[1] == 0x50 and p[2] == 0x12:
+        return "MENU", "screen=%02x  %s" % (p[3], p[4:].hex(' '))
     if p[:2] == b'\x05\x3a' and len(p) == 6:
         return "MINUTE", "mm=%s flag=%02x" % (bcd(p[4]), p[2])
+    # Beacon member. Byte 2 is 0x40 while a disc is the source, 0x30 otherwise.
+    if p[:2] == b'\x0b\x32' and len(p) == 12:
+        return "BEACON32", "b2=%02x (%s)" % (p[2], "disc" if p[2] == 0x40 else "not disc")
     return "OTHER", p[:16].hex(' ')
 
 def main():
