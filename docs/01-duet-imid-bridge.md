@@ -107,7 +107,7 @@ candidate on the same connector is **GA-Net IEBus** (`A11 GA_BUS-` / `A27`, see
 [../reference/duet-pinout.csv](../reference/duet-pinout.csv)), which is a separate bus entirely
 and has never been probed. Unknown, and out of scope for a DUET bridge either way.
 
-## CORRECTION — the iMID does NOT own the iPod source — **Verified 2026-11-19**
+## CORRECTION — iPod text IS driven over DUET by the HU — **Verified 2026-11-19**
 
 Earlier notes ([notes/DUET-Bridge-Option.txt](notes/DUET-Bridge-Option.txt) lines ~185, 193,
 225, 242) held that iPod and USB are "iMID-owned" sources the iMID plays itself, that their
@@ -127,10 +127,43 @@ carrying UTF-16BE are sent **by the head unit**, on the HU→iMID wire, and the 
 and in `iMid, HDCC - changing clock.csv` — stock HU *unplugged*, HDCC-01 driving the line —
 Channel 1 carries only the HDCC's 20 frames. The head unit is the source of that wire.
 
-**Consequence: masquerading as iPod is viable**, and the old worry that the iMID would ignore
-iPod-family DUET frames is dead. It does not ignore them; it displays them. The practical
-trade against masquerading as CD is 32 characters per field instead of 64, bought with
-UTF-16BE and correct accented/Cyrillic rendering.
+Direction is settled *within each capture*, with no cross-capture assumption: Channel 0 carries
+**only ACKs** — exactly one `0x06` per frame on Channel 1, 151-for-151 in `Russian songs.csv`
+and 61-for-61 in `iPhone vs USB.csv`. Channel 1 originates; Channel 0 acknowledges. The clock
+tick `op 0x3a`, which the HU owns, is on Channel 1 too.
+
+### Scope of this correction — it is narrower than first written
+
+The first draft of this section said "the iMID does NOT own the iPod source". **That overshot.**
+What the captures prove is only that **the HU transmits iPod-family now-playing text over DUET
+and the iMID renders it**. They say nothing about who hosts the Apple device.
+
+Evidence that the **iMID does** host it, and that the earlier notes were closer to right:
+- the user reports the USB port is wired to the iMID, not to the head unit;
+- the iMID **displays album artwork**, which cannot have come over DUET (59–137 B/s, see above);
+- the iMID sent **no data at all** on DUET during these captures, only ACKs.
+
+So the metadata most likely reaches the HU over a *different* bus — **GA-Net IEBus** (`A11`/`A27`)
+is the candidate on the same connector, and has never been probed — and the HU then re-broadcasts
+it on DUET as the system's display authority. That architecture fits every observation at once.
+
+### Consequence for the bridge — viable, with one sharp open risk
+
+Masquerading as iPod is viable: the iMID demonstrably renders iPod-family DUET frames. The trade
+against CD is 32 characters per field instead of 64, bought with UTF-16BE and correct
+accented/Cyrillic rendering.
+
+**UNTESTED, and it matters:** in every capture the iPhone was attached to the iMID's own port.
+We have therefore only ever seen the iMID render iPod text *while it also had the device*. The
+bridge scenario is the opposite — **nothing on the iMID's USB port**. If the iMID gates its iPod
+screen on a locally-present device, DUET iPod frames could be ignored in exactly the configuration
+the bridge needs. That is the surviving remnant of the old "may be ignored" worry, now sharpened
+to a single testable question.
+
+Mitigation if it bites: **fall back to the CD family**, which is unambiguously HU-owned and
+proven to render with no device anywhere (`great-duet-capture.csv`). Cost is Latin-1 only.
+First bench test with the adapter should therefore be: send iPod-family frames with the iMID's
+USB port **empty**, and see whether text appears.
 
 ## The Metra HDCC / AXHN-1 — a working CAN→DUET reference
 

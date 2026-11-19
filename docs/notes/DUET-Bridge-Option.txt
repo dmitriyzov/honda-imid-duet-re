@@ -1,8 +1,12 @@
 !!! SUPERSEDED IN PART -- 2026-11-19 !!!
-The "iMID-OWNED sources (iPod, USB)" claim below, and the worry that iPod-family DUET frames
-"may be ignored because the iMID owns iPod locally", are FALSIFIED by capture. The head unit
-sends iPod now-playing text (source 0x06, UTF-16BE) on the HU->iMID wire and the iMID renders
-it. See docs/01-duet-imid-bridge.md ("CORRECTION") and reference/duet-nowplaying-protocol.md.
+PARTLY superseded, and the first flag written here overstated it. What capture PROVES is that
+the head unit sends iPod now-playing text (source 0x06, UTF-16BE) on the HU->iMID wire and the
+iMID renders it -- so "iPod frames may be ignored" is wrong as stated. The "iMID-OWNED" claim
+itself may well be RIGHT: the USB port is wired to the iMID, the iMID shows artwork (which
+cannot cross DUET at 59-137 B/s), and the iMID sent only ACKs on DUET. Metadata probably
+reaches the HU over GA-Net IEBus (A11/A27, never probed) and the HU re-broadcasts it on DUET.
+STILL UNTESTED: whether the iMID renders iPod DUET text with NOTHING on its own USB port --
+which is exactly the bridge's configuration. See docs/01-duet-imid-bridge.md ("CORRECTION") and reference/duet-nowplaying-protocol.md.
 The artwork conclusion below still stands, but for a measured reason: DUET runs at 59-137 B/s,
 far too little for an image.
 
