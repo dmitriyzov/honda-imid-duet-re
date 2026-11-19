@@ -46,7 +46,7 @@ MIN_WIDTH = 0.25       # drop transitions that don't hold this fraction of a bit
 # Field-type numbering is per SOURCE FAMILY, and within sub-type 0x03 it is per MEDIUM:
 # a CD advertises 41/40/42, a USB mass-storage volume advertises 46/45/47.
 TYPE = {0x41: "TITLE", 0x40: "ALBUM", 0x42: "ARTIST",      # sub 0x03, CD
-        0x46: "FLD_46", 0x45: "FLD_45", 0x47: "FLD_47",      # sub 0x03, no-media state; never seen with text
+        0x46: "TITLE", 0x45: "ALBUM", 0x47: "ARTIST",      # sub 0x03, USB mass storage (see note)
         0x50: "TITLE", 0x51: "ALBUM", 0x52: "ARTIST",      # sub 0x06, iPod
         0x60: "BT_F0",  0x61: "BT_F1", 0x62: "BT_F2", 0x63: "BT_F3"}   # sub 0x09, Bluetooth
 SRC = {0x00: "off", 0x01: "tuner", 0x03: "disc", 0x06: "iPod", 0x09: "BT"}
@@ -112,6 +112,8 @@ def checksum(payload):
     return x ^ 0x13
 
 def bcd(b):
+    if b == 0xff:
+        return "--"
     return "%d%d" % (b >> 4, b & 0xf) if (b >> 4) < 10 and (b & 0xf) < 10 else "??(%02x)" % b
 
 def bcdn(bs):
@@ -154,16 +156,18 @@ def classify(p):
         return "NOWPLAYING", "%-6s=%r%s" % (
             typ, txt, "" if txt else " (%s)" % enc)
     # Sub-type 0x03 status. Track at 11; elapsed is bytes 13-14 as 4 packed BCD digits (mmss).
-    # The manifest at 35-37 is 41 40 42 for a CD with media. The other value seen, 46 45 47,
-    # comes with byte 3 = 0x10 and EVERY BCD field blanked to 0xff (no track, no elapsed) and
-    # has never carried text -- it is a NO-MEDIA state, not a populated second medium. Which
-    # source it belongs to is unproven; see reference/duet-nowplaying-protocol.md.
+    # The manifest at 35-37 names the medium: 41 40 42 = CD, 46 45 47 = USB mass storage.
+    # USB was CONFIRMED by `iPhone vs USB.csv`, where swapping the device on the single port --
+    # with no mode button pressed -- moves the source between 0x06 (iPhone) and 0x03/46 45 47
+    # (thumb drive) on its own. The drive there read "Unsupported", so USB has still never been
+    # seen carrying text: its three field types are mapped Title/Album/Artist by position,
+    # since both other families list their manifest in that order. INFERRED, not observed.
     if p[:3] == b'\x29\x30\x03' and len(p) >= 42:
         man = p[35:38]
-        medium = "CD" if man == b'\x41\x40\x42' else ("EMPTY" if man == b'\x46\x45\x47' else "DISC?")
+        medium = "CD" if man == b'\x41\x40\x42' else ("USB" if man == b'\x46\x45\x47' else "DISC?")
         el = bcdn(p[13:15])
-        return medium + ":STATUS", "track=%s elapsed=%s:%s fields=%s%s" % (
-            bcd(p[11]).lstrip('0') or '0', (el[:-2] or '0'), el[-2:],
+        return medium + ":STATUS", "track=%s elapsed=%s fields=%s%s" % (
+            bcd(p[11]).lstrip('0') or '0', "%s:%s" % (el[:-2] or '0', el[-2:]) if el else "--",
             man.hex(' '), "  CHANGING" if p[39] & 0x80 else "")
     # iPod status. Same role as the disc status, shorter frame. Bytes 14-16 are the
     # elapsed time (packed BCD, 0xF = blank digit) and bytes 24-26 list the text field types
@@ -171,8 +175,8 @@ def classify(p):
     # 8-10 and 11-13 change on track change but their meaning is NOT established; printed raw.
     if p[:3] == b'\x1f\x30\x06' and len(p) >= 27:
         el = bcdn(p[14:17])
-        return "IPOD:STATUS", "elapsed=%s:%s fields=%s  bcd8=%s bcd11=%s" % (
-            (el[:-2] or '0'), el[-2:] if len(el) >= 2 else el,
+        return "IPOD:STATUS", "elapsed=%s fields=%s  bcd8=%s bcd11=%s" % (
+            "%s:%s" % (el[:-2] or '0', el[-2:]) if len(el) >= 2 else "--",
             p[24:27].hex(' '), bcdn(p[8:11]), bcdn(p[11:14]))
     # Bluetooth status. Its own frame length and a FOUR-field text family (0x60-0x63).
     # Layout beyond the source byte is not established; the manifest sits at 37-39.
