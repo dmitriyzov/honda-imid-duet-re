@@ -307,6 +307,63 @@ the mechanism.
 Sent in every beacon group, *and* standalone the moment the time changes. A bridge that wants
 the iMID clock right should send it once a minute regardless of what else it is doing.
 
+## When the link wakes — `connecting HDCC.csv`
+
+The HDCC was plugged in with the car **off**, then the key and ACC were turned on in stages.
+Timeline, measured:
+
+| Event | Narrated | DUET activity |
+|---|---|---|
+| HDCC plugged in (it blinks green) | ~25 s | **none** — 1.7–3.2 s of contact bounce and power-up inrush on *both* wires at once, random bytes, no framing |
+| key in | ~47–48 s | **none** (one stray byte) |
+| key **on** | ~60 s | **none** |
+| **ACC on** | ~65 s | first frame at **t=65.454** |
+| ACC off / key off | ~84 s | **none** — a transient only, no shutdown message |
+
+Two results:
+
+- **The green blink is not a DUET transaction.** The HDCC is just booting; the iMID is unpowered
+  with the car off. Nothing is exchanged, so there is no "capability check" to imitate.
+- **DUET wakes at ACC, not at key-on.** Dead through both earlier key positions, alive within
+  ~0.5 s of ACC. This is independent support for `DUET_CONT` being an ACC-tied enable, and it
+  means a bridge has nothing to do until ACC.
+
+### ⚠ The handshake can complete or not, and that may be what decides the clock
+
+In this capture the iMID polled **once** (t=65.454), the HDCC answered **12 ms** later
+(t=65.466), and the iMID stopped polling and simply ACKed from then on — the same clean
+bring-up the stock HU produces.
+
+In `iMid, HDCC - changing clock.csv` it went differently: the iMID's first poll was t=25.726 but
+the HDCC's first frame only arrived at t=30.431 — **4.7 s late**, because the HDCC was still
+booting when ACC came on — and the iMID then **polled 414 times and never stopped.**
+
+**That is the capture in which the clock was editable.** So there are now two live explanations
+for why the HDCC allows editing, and this document previously asserted the first one:
+
+1. **The HDCC never advertises the time**, so the iMID owns the clock. (What the
+   three-configuration table above argues.)
+2. **The session never completed** in that particular run, so the iMID fell back to owning its
+   own clock. A timing accident, not a property of the HDCC.
+
+Both fit every capture taken so far, and **nothing here distinguishes them.** Explanation 2 was
+invisible until this capture showed that the HDCC *can* complete the handshake.
+
+**The experiment that settles it** (two minutes, no equipment): leave the HDCC plugged in and
+powered for ~30 s so it is fully booted, *then* switch ACC on — which reproduces the clean
+handshake above — and try to edit the clock.
+- still editable → explanation 1; the bridge controls clock ownership by sending or omitting the
+  time message.
+- now frozen → explanation 2; editing was a side effect of a late peer, and the bridge gets a
+  read-only iMID clock whenever it answers promptly.
+
+### Design consequence either way
+
+To get the clean bring-up, the bridge must answer the iMID's first poll **within ~12 ms of ACC**.
+An MCU that boots when ACC comes up will not manage that — it lands in the 4.7 s-late case. Keep
+the bridge on a permanent supply and have it already running at ACC, so which state the link
+settles into is a decision rather than a race.
+
 # Who owns the clock — three configurations, and what each one allows
 
 The clock-adjust behaviour only makes sense once you compare all three setups. Reported
@@ -318,10 +375,12 @@ behaviour on the car, with the DUET traffic measured for each:
 | **Metra HDCC** | yes, forever | `10 30` + `71 60` / ~5 s | **no**, only on change | **editable, and "set" commits** |
 | **stock Honda HU** | 5 polls, then stops | full 5-frame beacon | **yes**, in every beacon | enterable, **numbers frozen** |
 
-So editing requires **two** conditions at once: a **live DUET peer**, *and* that peer **not
-claiming the clock**. Only the HDCC satisfies both. The intuitive guess — "no advertised time
-means the iMID is free to set its own" — is wrong, because with nothing attached the first
-condition fails.
+So editing requires at minimum a **live DUET peer** — the intuitive guess, "no advertised time
+means the iMID is free to set its own", is wrong, because with nothing attached there is no peer
+to commit to. What *additionally* distinguishes the HDCC from the stock HU is **not settled**:
+it is either that the HDCC does not advertise the time, or that its session never completed in
+that run. See the warning in the previous section, and the two-minute experiment that decides
+it.
 
 ## The empty-line capture — `iMid, no HU, no HDCC, setting clock.csv`
 

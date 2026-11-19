@@ -97,9 +97,20 @@ Comparing three setups on the car (nothing on DUET / Metra HDCC / stock HU) show
 you edit its clock **only** when a live peer is present *and* that peer does not advertise the
 time. So:
 
-- **Omit `op 0x3a`** → the iMID keeps its own clock, the owner sets it from the steering wheel,
-  and **the bridge needs no time source at all.** Recommended.
-- **Send `op 0x3a` every beacon** → the bridge owns the clock and must source the time.
+- **Omit the time message** → *probably* the iMID keeps its own clock and the owner sets it from
+  the steering wheel, so **the bridge needs no time source at all.** Preferred, but see below.
+- **Send the time message every beacon** → the bridge owns the clock and must source the time.
+
+⚠ **Not yet settled.** The one session where the iMID's clock was editable is also the one where
+the handshake never completed (the HDCC answered 4.7 s late and the iMID polled 414 times
+without stopping). A later capture shows the HDCC *can* answer in 12 ms and bring the link up
+cleanly. So "editable" may be a property of a late peer rather than of a silent-about-time peer.
+Settle it before committing to a design: let the HDCC boot fully, *then* switch ACC on, and try
+to edit the clock.
+
+Related: to get the clean bring-up, the bridge must answer the iMID's first poll **within
+~12 ms of ACC**. Keep it on a permanent supply and already running — an MCU that boots at ACC
+will always be late.
 
 Also: **leave the car's `DUET_CONT` wire alone.** With no HU and no HDCC the iMID never even
 brings up its DUET transmitter — 67 s of capture, zero frames, one wire flat idle-high — and
