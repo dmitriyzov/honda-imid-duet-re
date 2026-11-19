@@ -10,7 +10,8 @@ Checksum: 0x13 XOR (XOR of all payload bytes).
 Every payload is <len> <op> <data...> where len = the number of bytes after it
 (so len+1 == payload length -- holds for 134/134 captured frames) and op is the message
 opcode. op 0x50 = display/info (sub-type at byte 2: 0x03 now-playing text, 0x12 setup menu),
-op 0x30 = status (byte 2 = source: 0x03 disc, 0x01 tuner, 0x06 USB), op 0x3a = clock tick (full time), op 0xd4/0xd7 = iMID -> HU.
+op 0x30 = status (byte 2 = source: 0x00 off, 0x01 tuner, 0x03 disc/USB, 0x06 iPod,
+0x09 Bluetooth), op 0x3a = clock tick (full time), op 0xd4/0xd7 = iMID -> HU.
 
 THE SOURCE (CD / AM / FM) IS NOT A MODE BYTE -- it is which opcode family the HU uses.
   disc:  op 0x30 len 42 "29 30 03"  + op 0x50/0x03 now-playing text (title/album/artist)
@@ -42,8 +43,13 @@ import csv, bisect, sys
 BAUD = 19200
 BIT  = 1.0 / BAUD      # ~52.08 us
 MIN_WIDTH = 0.25       # drop transitions that don't hold this fraction of a bit
-TYPE     = {0x41: "TITLE", 0x40: "ALBUM", 0x42: "ARTIST"}   # disc family (sub-type 0x03)
-TYPE_USB = {0x50: "TITLE", 0x51: "ALBUM", 0x52: "ARTIST"}   # USB  family (sub-type 0x06)
+# Field-type numbering is per SOURCE FAMILY, and within sub-type 0x03 it is per MEDIUM:
+# a CD advertises 41/40/42, a USB mass-storage volume advertises 46/45/47.
+TYPE = {0x41: "TITLE", 0x40: "ALBUM", 0x42: "ARTIST",      # sub 0x03, CD
+        0x46: "TITLE", 0x45: "ALBUM", 0x47: "ARTIST",      # sub 0x03, USB mass storage
+        0x50: "TITLE", 0x51: "ALBUM", 0x52: "ARTIST",      # sub 0x06, iPod
+        0x60: "BT_F0",  0x61: "BT_F1", 0x62: "BT_F2", 0x63: "BT_F3"}   # sub 0x09, Bluetooth
+SRC = {0x00: "off", 0x01: "tuner", 0x03: "disc/USB", 0x06: "iPod", 0x09: "BT"}
 
 def load(path):
     with open(path) as f:
@@ -142,27 +148,35 @@ def classify(p):
         return "iMID:" + RX_OPS[p[1]], p[2:].hex(' ')
     # Now-playing text. Byte 2 mirrors the source selector, and each source family numbers
     # its fields differently AND uses its own text encoding -- see nowplaying_text().
-    if p[:2] == b'\x46\x50' and p[2] in (0x03, 0x06) and p[3:5] == b'\x01\x00' and len(p) > 6:
-        tmap = TYPE if p[2] == 0x03 else TYPE_USB
-        typ = tmap.get(p[5], "FIELD_%02x" % p[5])
+    if p[:2] == b'\x46\x50' and p[2] in (0x03, 0x06, 0x09) and p[3:5] == b'\x01\x00' and len(p) > 6:
+        typ = TYPE.get(p[5], "FIELD_%02x" % p[5])
         txt, enc = nowplaying_text(p)
         return "NOWPLAYING", "%-6s=%r%s" % (
             typ, txt, "" if txt else " (%s)" % enc)
-    # Disc status. Track at 11; elapsed is bytes 13-14 as 4 packed BCD digits (mmss).
-    if p[:4] == b'\x29\x30\x03\x00' and len(p) >= 42:
+    # Sub-type 0x03 status. Track at 11; elapsed is bytes 13-14 as 4 packed BCD digits (mmss).
+    # This source byte covers BOTH a CD and a USB mass-storage volume -- they are told apart by
+    # the field manifest at 35-37 (CD = 41 40 42, USB = 46 45 47) and by the op 0x32 beacon
+    # (0x40 only for a real disc). Byte 3 is not always 0x00, so it is not part of the match.
+    if p[:3] == b'\x29\x30\x03' and len(p) >= 42:
+        man = p[35:38]
+        medium = "CD" if man == b'\x41\x40\x42' else ("USB" if man == b'\x46\x45\x47' else "DISC?")
         el = bcdn(p[13:15])
-        return "CD:STATUS", "track=%s elapsed=%s:%s fields=%s%s" % (
+        return medium + ":STATUS", "track=%s elapsed=%s:%s fields=%s%s" % (
             bcd(p[11]).lstrip('0') or '0', (el[:-2] or '0'), el[-2:],
-            p[35:38].hex(' '), "  CHANGING" if p[39] & 0x80 else "")
-    # USB / iPod status. Same role as the disc status, shorter frame. Bytes 14-16 are the
+            man.hex(' '), "  CHANGING" if p[39] & 0x80 else "")
+    # iPod status. Same role as the disc status, shorter frame. Bytes 14-16 are the
     # elapsed time (packed BCD, 0xF = blank digit) and bytes 24-26 list the text field types
     # about to follow -- exactly as bytes 35-37 do for a disc. The two 6-nibble BCD fields at
     # 8-10 and 11-13 change on track change but their meaning is NOT established; printed raw.
     if p[:3] == b'\x1f\x30\x06' and len(p) >= 27:
         el = bcdn(p[14:17])
-        return "USB:STATUS", "elapsed=%s:%s fields=%s  bcd8=%s bcd11=%s" % (
+        return "IPOD:STATUS", "elapsed=%s:%s fields=%s  bcd8=%s bcd11=%s" % (
             (el[:-2] or '0'), el[-2:] if len(el) >= 2 else el,
             p[24:27].hex(' '), bcdn(p[8:11]), bcdn(p[11:14]))
+    # Bluetooth status. Its own frame length and a FOUR-field text family (0x60-0x63).
+    # Layout beyond the source byte is not established; the manifest sits at 37-39.
+    if p[:3] == b'\x2b\x30\x09' and len(p) >= 40:
+        return "BT:STATUS", "fields=%s  %s" % (p[37:40].hex(' '), p[3:12].hex(' '))
     # Tuner status. Frequency at 9-11 (packed BCD, 0xF blank); 8 ASCII chars at 14-21.
     if p[:3] == b'\x22\x30\x01' and len(p) >= 24:
         txt = p[14:22].decode('latin1').rstrip('\x00 ')

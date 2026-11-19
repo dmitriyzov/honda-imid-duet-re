@@ -521,7 +521,22 @@ sources use entirely different, non-overlapping frame sets:
 | text encoding | Latin-1 (marker `04`) | Latin-1 | **UTF-16BE** (marker `02`) |
 | extra | — | `op 0xdf` — the tuned frequency | — |
 
-**Byte 2 of `op 0x30` is the source selector** — `0x03` disc, `0x01` tuner, `0x06` USB — and it comes with a
+**Byte 2 of `op 0x30` is the source selector.** The full observed map:
+
+| byte 2 | source | status len | manifest | text types | encoding |
+|---|---|---|---|---|---|
+| `0x00` | off / none | 16 | — | — | — |
+| `0x01` | tuner (AM/FM) | 35 | — | presets via `op 0x51` | Latin-1 |
+| `0x03` | **CD** | 42 | `41 40 42` | `41`/`40`/`42` | Latin-1 (`04`) |
+| `0x03` | **USB mass storage** | 42 | `46 45 47` | `46`/`45`/`47` | Latin-1 (`04`) |
+| `0x06` | **iPod** | 32 | `50 51 52` | `50`/`51`/`52` | **UTF-16BE** (`02`) |
+| `0x09` | **Bluetooth** | 44 | at 37–39 | `60`/`61`/`62`/`63` | Latin-1 (`04`), also `09` |
+
+Note `0x03` is **not** "disc" — it covers a CD *and* a USB mass-storage volume, told apart by the
+manifest and by the `op 0x32` beacon (`0x40` only for a real disc). On the head unit all of
+`USB` / `Bluetooth` / `iPod` are reached with the same **AUX** button.
+
+The original disc/tuner pair comes with a
 different payload length and layout, so the iMID dispatches on it. The moment the user pressed
 AM/FM, the HU stopped sending `29 30 03` and `op 0x50` text entirely and started sending
 `22 30 01`, `op 0x51` and `op 0xdf`. Nothing gradual, no shared mode field.
@@ -537,10 +552,14 @@ hypotheses it floated:
   bytes 35–37 stay `41 40 42` and the tuner frame has no equivalent field at all — it has its
   own fixed layout instead. The iMID is not rendering from a field list; it has one renderer
   per source family.
-  *Updated 2026-11-19:* the manifest is nonetheless **real and present in both text families** —
-  the USB status carries `50 51 52` at bytes 24–26, exactly parallel to the disc's `41 40 42` at
-  35–37. It still is not the dispatch mechanism (it only ever restates that family's own fixed
-  numbering, and never varied in any capture), but it is not an artifact either.
+  *Updated 2026-11-19 — and then corrected the same day.* The manifest is **real, and it does
+  vary.** The first revision of this note claimed it "only ever restates that family's own fixed
+  numbering, and never varied in any capture." That was wrong, and the
+  `… switching songs.csv` capture falsifies it directly: **within source `0x03`**, a CD
+  advertises `41 40 42` and a USB mass-storage volume advertises `46 45 47`, with matching text
+  frame types. So the manifest is what distinguishes the two media that share a source byte, and
+  it is a plausible render list rather than decoration. What remains true is that it does not
+  select the *renderer* — the source byte and frame length do that.
 
 ### What this means for masquerading as CD — **the recipe is unchanged, and now confirmed**
 
@@ -554,7 +573,11 @@ CD, speak the disc family.** That is exactly what the encoder already emits.
 There is nothing else in the capture that distinguishes the CD source, and no tuner-only field
 that has to be suppressed — simply never sending `op 0x51`/`op 0xdf` is sufficient.
 
-# USB / iPod source — **DECODED 2026-11-19**
+# iPod source (`0x06`) — **DECODED 2026-11-19**
+
+The head unit's own UI calls this mode **iPod**, not USB — it is what an iPhone on the
+cable gets. A plain flash drive instead lands on source `0x03` with the `46 45 47`
+manifest (see the source map above).
 
 Captures: `iMid, stock HU, USB music.csv` (86 frames, 86 checksum-OK) and
 `iMid, stock HU, USB music, switching songs.csv` (86 frames, 86 checksum-OK). Stock HU, iPhone
@@ -562,7 +585,7 @@ connected over USB, with a narrated crib. The first capture also **switches USB 
 through**, so both families appear on the same wire in one recording — that is what makes the
 comparison airtight rather than inferred across captures.
 
-## Text is UTF-16 big-endian — **Verified**
+## Text is UTF-16 big-endian — **Verified, and confirmed on the panel**
 
 This is the headline. The disc family's Latin-1 is *not* how this link carries text in general;
 it is one of (at least) two encodings, selected by the marker byte.
@@ -580,10 +603,15 @@ it is one of (at least) two encodings, selected by the marker byte.
 `DNA ∞` → `22 1e` is **U+221E INFINITY**, which has no Latin-1 representation at all. That rules
 out "Latin-1 with an odd pad" and any single-byte codepage: the field is genuine UTF-16BE.
 
+**The iMID renders it correctly.** Confirmed visually on the car 2026-11-19: `∞` appears next to
+`DNA`, and `Giolì` shows with its accent exactly as on the phone. So UTF-16BE is a real capability
+of the panel, not just something the head unit happens to transmit — the font covers at least
+Latin-1 accents and U+221E. **Cyrillic is still untested.**
+
 Practical limit: 64 payload bytes = **32 characters** in this family, against 64 in the disc
 family.
 
-## USB status frame — `op 0x30`, len 32, `1f 30 06`
+## iPod status frame — `op 0x30`, len 32, `1f 30 06`
 
 ```
 1f 30 06 00 01 00 00 02  ff f2 58  ff 22 52  ff f2 41  00 00 ff ff ff 08 00  50 51 52  00 00 00 1e 74
@@ -617,7 +645,7 @@ for a disc, `0x30` for everything else.
 Field order differs between families: the disc sends Title, Album, Artist; USB sends
 Title, **Artist, Album**. Both are preceded by a three-frame clear.
 
-## What this changes for the bridge — **a real design choice**
+## What this changes for the bridge — **iPod is the mode to emulate**
 
 The bridge currently speaks the **disc** family, which is still the right default: it is the
 best-attested path and the iMID's CD renderer is known-good.
@@ -627,10 +655,34 @@ correct rendering of accented and non-Latin track metadata — which Latin-1 sim
 If international metadata matters, speaking the `0x06` family is now a documented option:
 `1f 30 06 …` status + `op 0x50` sub-type `0x06` with types `50`/`51`/`52` and marker `0x02`.
 
-**Open before anyone switches:** nobody has yet confirmed *visually* that the iMID renders
-`ì` and `∞` correctly on its own display — the capture only proves the head unit **sends**
-them. The panel may well substitute or drop glyphs it has no font for. Confirm on the hardware
-before treating UTF-16BE as an advantage.
+**Resolved 2026-11-19:** the panel renders `ì` and `∞` correctly, so UTF-16BE is a genuine
+advantage and not just a wire format. The remaining font question is **Cyrillic**, which no
+capture covers yet.
+
+Everything needed to masquerade as iPod is now documented:
+1. `1f 30 06 …` status (byte 2 = `0x06`), manifest `50 51 52` at bytes 24–26, elapsed at 14–16,
+2. three `op 0x50` frames, sub-type `0x06`, types `0x50`/`0x51`/`0x52`, marker `0x02` + UTF-16BE,
+3. `0b 32 30 …` in the beacon group (`0x30`, i.e. *not* disc).
+
+Field order on a track change is Title, **Artist, Album** — the disc family sends Title, Album,
+Artist — each preceded by a three-frame clear.
+
+
+# Bluetooth source (`0x09`) — **partially decoded 2026-11-19**
+
+From `… switching songs.csv`, where the AUX button walked USB → Bluetooth → iPod. Bluetooth was
+selected with **nothing playing**, so every text field came through empty — the *structure* is
+established, the content is not.
+
+- status: `op 0x30`, len **44**, `2b 30 09 …`; the field manifest sits at bytes **37–39** and was
+  seen as `0f 00 00` and then `00 60 00`.
+- text: `op 0x50` sub-type `0x09`, and uniquely a **four**-field family — types `0x60`, `0x61`,
+  `0x62`, `0x63` (every other source uses three). Which is Title/Album/Artist, and what the
+  fourth carries, is **unknown**; the decoder labels them `BT_F0..BT_F3` rather than guess.
+- markers seen: `0x04` (Latin-1) on `61`/`62`/`63`, `0x00` (clear), and **`0x09`** on type `0x60`
+  — a marker value not seen anywhere else. **Undecoded.**
+
+A capture with audio actually playing over Bluetooth would settle all three open points at once.
 
 # Tuner frames
 
