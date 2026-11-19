@@ -130,6 +130,13 @@ message and the ACK responder independently and check the iMID's clock menu in e
 combinations. The two mixed rows tell you which lever matters, and either answer is the one the
 build needs.
 
+**Two-minute multimeter test worth doing first:** measure iMID `A30` (`DUET_CONT`) to ground
+with ACC on, once with the HDCC connected and once with nothing connected. If it reads ~12 V
+with the HDCC and ~0 V without, the HDCC is the thing asserting it and **the bridge must assert
+it too** — which changes the wiring plan. If it reads ~12 V both ways, it comes from the car's
+ACC and the bridge can ignore it. This is the cheapest open question left, and it needs no
+adapter. (Measure only; never connect it to the analyzer or the adapter.)
+
 Also: **leave the car's `DUET_CONT` wire alone.** With no HU and no HDCC the iMID never even
 brings up its DUET transmitter — 67 s of capture, zero frames, one wire flat idle-high — and
 `DUET_CONT` is the likely enable. Never probe or drive it: static ~12 V.
