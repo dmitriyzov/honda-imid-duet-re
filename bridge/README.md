@@ -101,16 +101,16 @@ time. So:
   the steering wheel, so **the bridge needs no time source at all.** Preferred, but see below.
 - **Send the time message every beacon** → the bridge owns the clock and must source the time.
 
-⚠ **Not yet settled.** The one session where the iMID's clock was editable is also the one where
-the handshake never completed (the HDCC answered 4.7 s late and the iMID polled 414 times
-without stopping). A later capture shows the HDCC *can* answer in 12 ms and bring the link up
-cleanly. So "editable" may be a property of a late peer rather than of a silent-about-time peer.
-Settle it before committing to a design: let the HDCC boot fully, *then* switch ACC on, and try
-to edit the clock.
+⚠ **Which lever actually controls it is not settled.** Two differences between the HDCC (clock
+editable) and the stock HU (clock locked) each explain it, and every capture fits both: the HU
+**advertises the time** in each keep-alive cycle and the HDCC does not, *and* the HU **ACKs** the
+iMID while the HDCC never does. More HDCC captures cannot separate them — it does both the same
+way every time.
 
-Related: to get the clean bring-up, the bridge must answer the iMID's first poll **within
-~12 ms of ACC**. Keep it on a permanent supply and already running — an MCU that boots at ACC
-will always be late.
+So test it with this bridge on the first run. Send the two keep-alives, then toggle the time
+message and the ACK responder independently and check the iMID's clock menu in each of the four
+combinations. The two mixed rows tell you which lever matters, and either answer is the one the
+build needs.
 
 Also: **leave the car's `DUET_CONT` wire alone.** With no HU and no HDCC the iMID never even
 brings up its DUET transmitter — 67 s of capture, zero frames, one wire flat idle-high — and

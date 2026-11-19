@@ -328,34 +328,24 @@ Two results:
   ~0.5 s of ACC. This is independent support for `DUET_CONT` being an ACC-tied enable, and it
   means a bridge has nothing to do until ACC.
 
-### ⚠ The handshake can complete or not, and that may be what decides the clock
+### What stops the polling — and what the 4.7 s gap really was
 
-In this capture the iMID polled **once** (t=65.454), the HDCC answered **12 ms** later
-(t=65.466), and the iMID stopped polling and simply ACKed from then on — the same clean
-bring-up the stock HU produces.
+The HDCC's keep-alive cycle is **free-running at 4.992 s**, identical in both HDCC captures. So
+the difference between its first message landing 12 ms after ACC (here) and 5.4 s after ACC (in
+the clock capture) is **only where ACC fell inside that cycle** — not a boot delay. An earlier
+version of this section blamed a slow boot; that was wrong.
 
-In `iMid, HDCC - changing clock.csv` it went differently: the iMID's first poll was t=25.726 but
-the HDCC's first frame only arrived at t=30.431 — **4.7 s late**, because the HDCC was still
-booting when ACC came on — and the iMID then **polled 414 times and never stopped.**
+What stops the iMID polling is **receiving a message**, not being acknowledged: here it polled
+once at t=65.454, the HDCC's keep-alive arrived at t=65.466, and the iMID never polled again —
+even though the HDCC **never ACKs**. The stock HU behaves the same way (polls stop when the HU
+starts transmitting).
 
-**That is the capture in which the clock was editable.** So there are now two live explanations
-for why the HDCC allows editing, and this document previously asserted the first one:
-
-1. **The HDCC never advertises the time**, so the iMID owns the clock. (What the
-   three-configuration table above argues.)
-2. **The session never completed** in that particular run, so the iMID fell back to owning its
-   own clock. A timing accident, not a property of the HDCC.
-
-Both fit every capture taken so far, and **nothing here distinguishes them.** Explanation 2 was
-invisible until this capture showed that the HDCC *can* complete the handshake.
-
-**The experiment that settles it** (two minutes, no equipment): leave the HDCC plugged in and
-powered for ~30 s so it is fully booted, *then* switch ACC on — which reproduces the clean
-handshake above — and try to edit the clock.
-- still editable → explanation 1; the bridge controls clock ownership by sending or omitting the
-  time message.
-- now frozen → explanation 2; editing was a side effect of a late peer, and the bridge gets a
-  read-only iMID clock whenever it answers promptly.
+**Unexplained:** in `iMid, HDCC - changing clock.csv` the iMID polled **415 times across 41 s
+with no gap over 1 s**, including 367 polls *after* the HDCC's keep-alives had begun. Receiving
+messages did not stop it there. It correlates with the user working the iMID's own menus
+throughout that capture — poll byte 8 goes to `0x05` at t=31.4, right as the clock menu was
+entered, and stays there — so the repeated `op 0xd4` may be the iMID reporting menu state or
+asking for something rather than merely saying hello. Not resolved; do not build on it.
 
 ### Design consequence either way
 
@@ -375,12 +365,36 @@ behaviour on the car, with the DUET traffic measured for each:
 | **Metra HDCC** | yes, forever | `10 30` + `71 60` / ~5 s | **no**, only on change | **editable, and "set" commits** |
 | **stock Honda HU** | 5 polls, then stops | full 5-frame beacon | **yes**, in every beacon | enterable, **numbers frozen** |
 
-So editing requires at minimum a **live DUET peer** — the intuitive guess, "no advertised time
-means the iMID is free to set its own", is wrong, because with nothing attached there is no peer
-to commit to. What *additionally* distinguishes the HDCC from the stock HU is **not settled**:
-it is either that the HDCC does not advertise the time, or that its session never completed in
-that run. See the warning in the previous section, and the two-minute experiment that decides
-it.
+Editing is something a peer **enables**, not a degraded mode the iMID falls into. Note that the
+*least* capable configuration — nothing attached — is a **locked** clock, so "less support" does
+not mean "more freedom". With nothing attached the iMID never even powers its transmitter, so it
+has no peer to commit a change to, and refuses.
+
+Given a peer, two differences between the HDCC and the stock HU could each explain why one
+allows editing and the other does not. **Both fit every capture; nothing taken so far separates
+them:**
+
+| | stock HU | HDCC |
+|---|---|---|
+| **(a)** advertises the time in every keep-alive cycle | **yes** | **no** (only on change) |
+| **(b)** ACKs the iMID's messages | **yes** | **never** |
+
+(a) is the more natural reading — whoever broadcasts the time owns it — but (b) is a real
+difference and cannot be dismissed. More HDCC captures will not help, because the HDCC does both
+things the same way every time.
+
+**The experiment that does settle it is our own bridge**, once it is transmitting. Send the two
+keep-alives in all four combinations and check the iMID's clock menu each time:
+
+| keep-alives | + time message | + ACK | expected if (a) | expected if (b) |
+|---|---|---|---|---|
+| yes | no | no | editable | editable |
+| yes | no | **yes** | editable | **locked** |
+| yes | **yes** | no | **locked** | editable |
+| yes | **yes** | **yes** | locked | locked |
+
+Rows 2 and 3 are the discriminating ones. This also directly produces the answer the bridge
+needs, whichever way it goes.
 
 ## The empty-line capture — `iMid, no HU, no HDCC, setting clock.csv`
 
