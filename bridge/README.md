@@ -74,7 +74,8 @@ exactly this. See the source section of the protocol reference for the evidence.
 2. Wire TX → `A13`, RX → `A29`, GND → `SH_DUET`/chassis. **Leave `DUET_CONT` (A30) alone** — it
    must stay energised or the iMID will not say a word — and make sure nothing else is driving
    `A13` at the same time as the adapter.
-3. `--mode hdcc`. This is a byte-exact replica of a shipping product, so it *must* work. The
+3. `--mode hdcc` (run it with plain `python3`, **not** `python3 -I` — isolated mode hides the
+   user site-packages where pyserial lives, and reports it as missing). This is a byte-exact replica of a shipping product, so it *must* work. The
    iMID should start ACKing within a few seconds. **If it does not, stop** — the problem is
    wiring, grounding or logic level, and no amount of protocol work will fix it.
 4. `--mode text`, and type a track. This answers the last real question: does now-playing text
@@ -188,7 +189,8 @@ shows nothing, treat it as a level, ground or wiring problem rather than a proto
 2. Wire TX → `A13`, RX → `A29`, GND → `SH_DUET`/chassis. **Leave `DUET_CONT` (A30) alone** — it
    must stay energised or the iMID will not say a word — and make sure nothing else is driving
    `A13` at the same time as the adapter.
-3. `--mode hdcc`. This is a byte-exact replica of a shipping product, so it *must* work. The
+3. `--mode hdcc` (run it with plain `python3`, **not** `python3 -I` — isolated mode hides the
+   user site-packages where pyserial lives, and reports it as missing). This is a byte-exact replica of a shipping product, so it *must* work. The
    iMID should start ACKing within a few seconds. **If it does not, stop** — the problem is
    wiring, grounding or logic level, and no amount of protocol work will fix it.
 4. `--mode text`, and type a track. This answers the last real question: does now-playing text

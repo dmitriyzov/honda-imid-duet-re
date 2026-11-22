@@ -27,10 +27,15 @@ menu each time. The two mixed combinations say which switch locks the clock:
     no      no        | locked -> ACKing is the lever
     yes     yes       | locked -> the time message is the lever
 
-  python3 -I duet_send.py --list
-  python3 -I duet_send.py --port /dev/tty.usbserial-1234 --mode hdcc
-  python3 -I duet_send.py --port /dev/tty.usbserial-1234 --mode text
-  python3 -I duet_send.py --dry-run --mode full --time      # print bytes, send nothing
+Run this one with plain `python3`, NOT `python3 -I`. Isolated mode implies -s, which drops
+the user site-packages directory -- normally where pip puts pyserial -- so -I reports
+"pyserial not installed" even when it is. duet_decode.py and duet_encode.py are stdlib-only
+and can still be run with -I.
+
+  python3 duet_send.py --list
+  python3 duet_send.py --port /dev/tty.usbserial-1234 --mode hdcc
+  python3 duet_send.py --port /dev/tty.usbserial-1234 --mode text
+  python3 duet_send.py --dry-run --mode full --time      # print bytes, send nothing
 
 In a text mode, type at the prompt and watch the display:
 
@@ -193,7 +198,10 @@ def main():
         try:
             from serial.tools import list_ports
         except ImportError:
-            sys.exit("pyserial not installed:  python3 -m pip install pyserial")
+            sys.exit("cannot import pyserial.\n"
+                 "  If it IS installed, you are probably running with python3 -I:\n"
+                 "  isolated mode hides user site-packages. Drop the -I.\n"
+                 "  Otherwise:  python3 -m pip install pyserial")
         print("\n".join("%-28s %s" % (p.device, p.description)
                         for p in list_ports.comports()) or "no serial ports found")
         return
@@ -206,7 +214,10 @@ def main():
         try:
             import serial
         except ImportError:
-            sys.exit("pyserial not installed:  python3 -m pip install pyserial")
+            sys.exit("cannot import pyserial.\n"
+                 "  If it IS installed, you are probably running with python3 -I:\n"
+                 "  isolated mode hides user site-packages. Drop the -I.\n"
+                 "  Otherwise:  python3 -m pip install pyserial")
         ser = serial.Serial(a.port, BAUD, bytesize=8, parity='N', stopbits=1, timeout=0.1)
 
     link = Link(ser, do_ack=not a.no_ack)
