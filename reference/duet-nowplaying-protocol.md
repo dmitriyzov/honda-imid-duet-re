@@ -53,9 +53,9 @@ mystery.
 `DUET_RX` is iMID **A13** *and* audio-unit **B4**; `DUET_TX` is iMID **A29** *and* audio-unit
 **B5**. There is no TX↔RX crossover, which looks wrong at first glance. Two things explain it:
 
-- **It is one wire, named once.** Automotive harness wires carry a single label end to end, and
-  the colours confirm these are continuous conductors: `A13`/`B4` are both RED, `A29`/`B5` both
-  GRN.
+- **It is one wire, named once.** Automotive harness wires carry a single label end to end.
+  **Confirmed by continuity test** (2026-11-22): iMID `A29` is the same net as radio `B5`.
+  The colours agree — `A13`/`B4` are both RED, `A29`/`B5` both GRN.
 - **The names are written from the iMID's perspective**, not the head unit's. Proven by
   measurement, ACC on with no head unit connected: `DUET_TX` reads **5 V** (still driven — so
   the *iMID* is the one driving it) and `DUET_RX` reads **0 V** (no driver left, because the
@@ -68,8 +68,15 @@ So, unambiguously:
 | `DUET_RX` — iMID A13 / radio B4 (RED) | the head unit | **drive this** with the adapter's TX |
 | `DUET_TX` — iMID A29 / radio B5 (GRN) | the iMID | **listen here** with the adapter's RX |
 
-Each wire is **unidirectional** — the "bidir" in older notes was wrong. It is a two-wire full
-duplex link, and each side ACKs on its own wire.
+**The label is the net's name, not a port direction at each end.** Only one device drives each
+net, so "TX to TX" is not a contention problem: on the `DUET_TX` net the iMID drives and the
+radio listens, and on `DUET_RX` the radio drives and the iMID listens. Each wire is
+**unidirectional** — the "bidir" in older notes was wrong. Confirmed in the captures, where one
+wire carries only iMID frames and ACKs and the other only head-unit frames; it is a two-wire
+full duplex link and each side ACKs on its own wire.
+
+⚠ **Wiring an adapter by label alone gets it backwards.** The adapter's TX goes to the pin
+labelled `DUET_RX`, and the adapter's RX to the pin labelled `DUET_TX`.
 
 *(Aside: this also means the probes were moved between captures. In the HDCC capture Channel 0
 carried the iMID's frames, i.e. `A29`; in the silent capture `A29` was the flat idle-high
