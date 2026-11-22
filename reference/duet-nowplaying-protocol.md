@@ -888,34 +888,46 @@ And one more, which is what separates "ACKed" from "displayed":
    iMID shows the elapsed time and nothing else. `send_track()` in
    [../tools/duet/duet_send.py](../tools/duet/duet_send.py) reproduces the exact sequence.
 
-## ❌ The clock is NOT controllable from DUET — tested 2026-11-22
+## ✅ The bridge CAN own the clock — tested 2026-11-22
 
-Three tests on the car, with a USB-TTL adapter driving the line:
+**Sending `op 0x3a` sets the iMID's clock.** Verified on the car: a deliberately wrong time of
+**7:11 AM**, sent in every keep-alive cycle, changed the iMID's display to 7:11. So the bridge
+owns the clock simply by advertising it, exactly as the stock head unit does.
 
-| Configuration | iMID clock menu |
-|---|---|
-| Our keep-alives, byte-identical to the HDCC's, **stock radio removed**, `DUET_CONT` jumpered from ACC | **frozen** |
-| Same, with the stock radio still plugged in | **frozen** |
-| A Metra HDCC in place of all of the above (earlier capture) | **editable** |
+⚠ **This reverses an earlier conclusion in this file** that the clock was not controllable from
+DUET. That test was run with the stock radio *completely* unplugged, which independently breaks
+rendering (see below) — the frames were ACKed and ignored, and the negative result was an
+artifact of the test rig, not a property of the protocol.
 
-And separately: sending `op 0x3a` with a deliberately wrong time (7:11 AM) every beacon for
-60 s **did not move the iMID's clock** — it stayed on its own 2:24.
+### The iMID's own clock menu stays frozen, and we cannot change that
 
-So neither lever works. We cannot unlock the menu, and we cannot set the time. Since our DUET
-traffic is byte-for-byte what the HDCC sends and the outcome differs, **the deciding factor is
-not on DUET.** The likely path is **B_CAN**: the HDCC is wired to B_CAN-L/H, and during the
-HDCC clock adjustment the iMID transmitted nothing on DUET but polls — that transaction
-happened on another bus entirely.
+Tested in the working configuration: **frozen with the time message, frozen without it, and
+frozen across an ACC cycle with no time message.** So neither of the two levers this document
+spent a long time weighing — the time message, or ACKing — unlocks it.
 
-This retires the earlier "(a) time message vs (b) ACKing" question: **both hypotheses are
-wrong.** `op 0x3a` is evidently informational on this link, not authoritative.
+Whatever the Metra HDCC does to leave that menu editable, it is not something we can reproduce
+over DUET, and it is **unexplained**. It also no longer matters: a frozen menu is precisely how
+the car behaves with its stock radio, and the bridge sets the time itself.
 
-**Not yet excluded:** the iMID might only take a DUET time at power-up or on a minute rollover,
-rather than at any moment. One ACC cycle with the time message running would close that off.
+**Design consequence: the bridge needs a time source** — the car's clock off B_CAN, or a small
+RTC. It cannot delegate to the iMID.
 
-**Practical impact: low.** The bridge's job is now-playing text, which works. The clock is
-Honda's own business between the head unit and the iMID over B_CAN, and the CarPlay head unit
-will be on B_CAN doing whatever Honda intended.
+## ⚠ Rendering requires more than DUET — open
+
+With the stock radio **fully unplugged** (and `DUET_CONT` jumpered from harness `A24`), the
+iMID **acknowledges every frame and displays nothing** — 485 ACKs, no text, no clock update.
+Restoring `DUET_SH`, `DUET_CONT` and the radio's **Audio Unit Connector A (24P)** brings
+rendering back immediately.
+
+So something that connector carries is a precondition for the iMID rendering DUET content at
+all. It is **not** B_CAN — the radio's B_CAN pins were disconnected throughout, including
+during every successful run.
+
+**This matters for the permanent install**, which will not have a stock radio in it. The next
+test is to narrow it: with everything working, pull Connector A while keeping the `A24` → `B14`
+jumper, and see whether rendering survives. Candidates on that connector are `A1` (GND), `A3`
+(+B constant), `A24` (ACC), `A12` (`SCTY_RADIO_SW`, the anti-theft interlock) and `A21`
+(`SWD+B`, amp remote-enable).
 
 ## Undecoded frames
 Seen on the same wire, checksums all clean, payloads stable across captures:

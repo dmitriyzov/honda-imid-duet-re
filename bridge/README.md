@@ -108,13 +108,16 @@ ran its menus. So:
 - **Group timing is loose.** The stock HU packs its beacon into ~40 ms, the HDCC spaces two
   frames 200 ms apart. Don't bother replicating the stock timing precisely.
 
-## The clock is not ours to control — tested and settled
+## The clock: the bridge owns it
 
-**Neither option below works.** Tested on the car: reproducing the HDCC's DUET traffic exactly
-(with the radio removed and `DUET_CONT` jumpered from ACC) leaves the clock menu **frozen**,
-and sending the time message with a deliberately wrong value for 60 s **does not move the
-iMID's clock**. The deciding factor is not on DUET — most likely B_CAN, which is where the
-HDCC also sits. Leave the clock alone; the head unit and the iMID settle it between themselves.
+**Send the time message and the iMID follows it** — verified by pushing a deliberately wrong
+7:11 AM and watching the display change. The bridge therefore **needs a time source** (the
+car's clock off B_CAN, or a small RTC); it cannot leave the job to the iMID.
+
+The iMID's own clock menu stays **frozen** either way — with the time message, without it, and
+across a power cycle. That is also how the car behaves with its stock radio, so it is normal
+rather than a problem. The Metra HDCC somehow leaves that menu editable; we could not reproduce
+it over DUET and it is unexplained.
 
 <details><summary>The superseded plan (kept so it is not re-derived)</summary>
 
@@ -262,13 +265,16 @@ ran its menus. So:
 - **Group timing is loose.** The stock HU packs its beacon into ~40 ms, the HDCC spaces two
   frames 200 ms apart. Don't bother replicating the stock timing precisely.
 
-## The clock is not ours to control — tested and settled
+## The clock: the bridge owns it
 
-**Neither option below works.** Tested on the car: reproducing the HDCC's DUET traffic exactly
-(with the radio removed and `DUET_CONT` jumpered from ACC) leaves the clock menu **frozen**,
-and sending the time message with a deliberately wrong value for 60 s **does not move the
-iMID's clock**. The deciding factor is not on DUET — most likely B_CAN, which is where the
-HDCC also sits. Leave the clock alone; the head unit and the iMID settle it between themselves.
+**Send the time message and the iMID follows it** — verified by pushing a deliberately wrong
+7:11 AM and watching the display change. The bridge therefore **needs a time source** (the
+car's clock off B_CAN, or a small RTC); it cannot leave the job to the iMID.
+
+The iMID's own clock menu stays **frozen** either way — with the time message, without it, and
+across a power cycle. That is also how the car behaves with its stock radio, so it is normal
+rather than a problem. The Metra HDCC somehow leaves that menu editable; we could not reproduce
+it over DUET and it is unexplained.
 
 <details><summary>The superseded plan (kept so it is not re-derived)</summary>
 
