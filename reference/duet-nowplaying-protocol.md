@@ -853,6 +853,46 @@ established, the content is not.
 
 A capture with audio actually playing over Bluetooth would settle all three open points at once.
 
+# iPod / USB frames — **decoded and driven on the car, 2026-11-22**
+
+A second now-playing family. Same `op 0x50`, but **sub-type `0x06`**, field codes
+`0x50`/`0x51`/`0x52`, text tag `0x02`, and the text is **UTF-16BE** — 32 characters per field
+instead of the disc family's 64, bought in exchange for accented and non-Latin rendering
+(Cyrillic confirmed on screen).
+
+**This is the better masquerade for CarPlay**: the iMID shows an **iPod icon** rather than a CD,
+and it works with **nothing plugged into the iMID's own USB port** — which retires the "sharp
+open risk" recorded in [../docs/01-duet-imid-bridge.md](../docs/01-duet-imid-bridge.md).
+
+## `op 0x50` sub-type `0x06` — iPod text
+```
+46 50 06 01 00 <field> <tag> <UTF-16BE text> <00 pad>        71-byte payload
+                 ^5      ^6   ^7
+```
+`field` `0x50` title / `0x51` album / `0x52` artist. `tag` `0x02` = text follows, absent = clear
+that field. Send the three clears, then the three populated frames.
+
+## `op 0x30` len 32 — iPod status
+```
+1f 30 06 00 01 00 00 02 ff <trk> ff <total> ff <elapsed> 00 00 ff ff ff 08 00 50 51 52 00 00 00 <f> <pct>
+    ^1 ^2                ^7   ^9-10    ^12-13   ^15-16                      ^25-27           ^30  ^31
+```
+Every field below was established by driving that byte on the car and watching the display:
+
+| byte | meaning |
+|---|---|
+| 2 | `0x06` = iPod/USB source |
+| **7** | `0x02` = content valid. At `0x00` the iMID **blanks title, album, artist and the count** and shows only the icon — exactly what the head unit sends the moment the device is unplugged |
+| 9–10 | current track number, packed BCD, `0xF` blanks leading digits |
+| 12–13 | total track count, same encoding |
+| 15–16 | elapsed time, 4 BCD digits `mmss`. **No numeric time is displayed in this mode** — the progress bar replaces it — but the head unit sends it anyway |
+| 25–27 | `50 51 52`, the field codes this source offers |
+| **30** | bit `0x40` shows the "*n* of *m*" count. Clear, and the iMID shows "Push SELECT for Song List" instead. The captured template has `0x1e`, i.e. the count hidden |
+| **31** | progress bar, **BCD percent 0–99** |
+
+⚠ **Byte 31 is BCD, not a 0–255 scale.** Feeding it binary makes the bar run to the end and
+jump backwards as the nibbles roll past 9 — which is how the encoding was identified.
+
 # Tuner frames
 
 Not needed by the bridge, but documented because they are what *proved* the disc family is the

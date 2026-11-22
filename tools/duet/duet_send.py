@@ -39,7 +39,7 @@ and can still be run with -I.
 
 In a text mode, type at the prompt and watch the display:
 
-  Gnosis|Imperial Age|Songs of Power        title|artist|album
+  Mutter|Rammstein|Mutter                   title|artist|album
   <empty line>                              re-send the last one
   .                                         clear all three fields
 
@@ -167,7 +167,14 @@ def periodic(link, mode, send_time, state):
                     link.send(item); time.sleep(0.012)
         if playing and now - last_status >= 1.0:
             last_status = now
-            link.send(E.status(track=state['track'], elapsed=state['elapsed']))
+            if state.get('family') == 'ipod':
+                dur = max(1, state.get('duration', 240))
+                link.send(E.ipod_status(state['elapsed'],
+                                        track=state['track'], total=state.get('total', 1),
+                                        percent=100 * state['elapsed'] // dur,
+                                        show_count=True))
+            else:
+                link.send(E.status(track=state['track'], elapsed=state['elapsed']))
             state['elapsed'] += 1
         time.sleep(0.02)
 
@@ -180,6 +187,24 @@ def send_track(link, mode, state, title, artist, album):
     of a track boundary carry byte 34 = 0x0f. Sending text without that is accepted and ACKed
     but silently not displayed -- verified live on the car.
     """
+    if state.get('family') == 'ipod':
+        # The clears blank the display, so send them ONCE per real track change -- never on a
+        # timer. Re-running this sequence periodically is what makes the text flicker.
+        state['track'] = state.get('track', 0) % 99 + 1
+        state['total'] = max(state.get('total', 1), state['track'])
+        k = dict(track=state['track'], total=state['total'], show_count=True, percent=0)
+        link.send(E.ipod_status(0, boundary=True, **k)); time.sleep(0.040)
+        link.send(E.ipod_status(0, boundary=True, **k)); time.sleep(0.043)
+        for fld in (E.IPOD_TITLE, E.IPOD_ALBUM, E.IPOD_ARTIST):
+            link.send(E.ipod_nowplaying(fld)); time.sleep(0.045)
+        link.send(E.ipod_status(0, boundary=True, **k)); time.sleep(0.480)
+        link.send(E.ipod_status(1, **k)); time.sleep(0.029)
+        link.send(E.ipod_nowplaying(E.IPOD_TITLE,  title));  time.sleep(0.045)
+        link.send(E.ipod_nowplaying(E.IPOD_ALBUM,  album));  time.sleep(0.045)
+        link.send(E.ipod_nowplaying(E.IPOD_ARTIST, artist)); time.sleep(0.045)
+        state['elapsed'] = 0
+        state['playing'] = True
+        return
     if mode == "text":
         for p in E.track(title, artist, album):
             link.send(p); time.sleep(0.045)
@@ -206,6 +231,9 @@ def main():
     ap.add_argument("--port", help="serial device, e.g. /dev/tty.usbserial-1234")
     ap.add_argument("--mode", default="hdcc", choices=MODES,
                     help="how much of the head unit to imitate (default hdcc)")
+    ap.add_argument("--family", default="ipod", choices=("ipod", "disc"),
+                    help="which now-playing family to speak (default ipod: UTF-16 text and an "
+                         "iPod icon; disc gives a CD icon and Latin-1 only)")
     ap.add_argument("--time", action="store_true",
                     help="also send the time message each cycle (the stock radio does)")
     ap.add_argument("--no-ack", action="store_true",
@@ -241,7 +269,7 @@ def main():
         ser = serial.Serial(a.port, BAUD, bytesize=8, parity=PARITY, stopbits=1, timeout=0.1)
 
     link = Link(ser, do_ack=not a.no_ack)
-    state = {'track': 1, 'elapsed': 0, 'playing': False}
+    state = {'track': 1, 'elapsed': 0, 'playing': False, 'family': a.family}
     threading.Thread(target=link.ack_loop, daemon=True).start()
     threading.Thread(target=periodic, args=(link, a.mode, a.time, state), daemon=True).start()
 
@@ -259,7 +287,7 @@ def main():
             pass
     else:
         print("\nType  title|artist|album   (empty = resend, '.' = clear, Ctrl-C = quit)")
-        last = ("Gnosis", "Imperial Age", "Songs of Power")
+        last = ("Mutter", "Rammstein", "Mutter")
         try:
             while True:
                 try:

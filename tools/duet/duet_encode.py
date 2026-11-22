@@ -127,6 +127,78 @@ def status(track=1, elapsed=0, fields=(0x41, 0x40, 0x42), changing=False, bounda
     if changing: p[39] |= 0x80
     return bytes(p)
 
+# ------------------------------------------------- iPod / USB family
+# A second now-playing family, decoded from `iPhone vs USB.csv`. Same op 0x50, but sub-type
+# 0x06 instead of 0x03, field codes 0x50/0x51/0x52 instead of 0x41/0x40/0x42, text tag 0x02
+# instead of 0x04, and the text is UTF-16BE -- so 32 characters per field, not 64, bought in
+# exchange for accented and non-Latin rendering.
+
+IPOD_TITLE, IPOD_ALBUM, IPOD_ARTIST = 0x50, 0x51, 0x52
+IPOD_HEADER   = bytes([0x46, 0x50, 0x06, 0x01, 0x00])
+IPOD_TEXT_TAG = 0x02
+IPOD_MAX_CHARS = (NP_LEN - len(IPOD_HEADER) - 2) // 2      # 32 UTF-16 code units
+
+def ipod_nowplaying(field, text=""):
+    """op 0x50 sub-type 0x06 -- one iPod/USB text field. 71-byte payload, as the disc family."""
+    p = bytearray(IPOD_HEADER); p.append(field)
+    if text:
+        p.append(IPOD_TEXT_TAG)
+        p += text[:IPOD_MAX_CHARS].encode('utf-16-be')
+    p += b'\x00' * (NP_LEN - len(p))
+    return bytes(p)
+
+def ipod_track(title="", artist="", album=""):
+    """Clear all three, then populate -- the order the head unit uses."""
+    return [ipod_nowplaying(IPOD_TITLE), ipod_nowplaying(IPOD_ALBUM), ipod_nowplaying(IPOD_ARTIST),
+            ipod_nowplaying(IPOD_TITLE, title), ipod_nowplaying(IPOD_ALBUM, album),
+            ipod_nowplaying(IPOD_ARTIST, artist)]
+
+def _bcd4(v):
+    """Four packed BCD digits across two bytes, 0xF blanking leading zeros: 7 -> ff f7."""
+    d = "%d" % max(0, int(v))
+    d = ("F" * (4 - len(d)) + d)[-4:]
+    return bytes([int(d[0], 16) << 4 | int(d[1], 16), int(d[2], 16) << 4 | int(d[3], 16)])
+
+def ipod_status(elapsed=0, track=None, total=None, percent=None,
+                show_count=None, playing=True, boundary=False):
+    """op 0x30 len 32 -- the iPod/USB status frame. byte 2 = 0x06 selects the source.
+
+    Field map, established by driving each byte on the car (2026-11-22) and watching the iMID:
+
+      byte  2      0x06 = iPod/USB source
+      byte  7      0x02 = content valid. At 0x00 the iMID blanks title, album, artist and the
+                   count and shows only the icon -- which is what the head unit sends the
+                   instant the device is unplugged.
+      bytes 9-10   current track number, packed BCD, 0xF blanks leading digits
+      bytes 12-13  total track count, same encoding
+      bytes 15-16  elapsed time, 4 BCD digits mmss (no numeric time is displayed in this mode;
+                   the progress bar replaces it, but the head unit sends it regardless)
+      bytes 25-27  50 51 52 -- the field codes this source offers
+      byte  30     bit 0x40 shows the "<n> of <m>" song count; with it clear the iMID shows
+                   "Push SELECT for Song List" instead
+      byte  31     progress bar, **BCD percent 0-99** -- not a raw 0..255 value. Feeding it
+                   plain binary makes the bar run to the end and jump backwards as the nibbles
+                   roll past 9, which is how the encoding was found.
+
+    Defaults reproduce the captured template byte-for-byte, so the self-test vectors hold."""
+    bcd = lambda v: ((v // 10) << 4) | (v % 10)
+    p = bytearray(bytes.fromhex(
+        "1f3006000100" "0002" "fff270ff2252fff1" "20" "0000ffffff" "0800" "505152" "000000" "1e40"))
+    mm, ss = divmod(max(0, elapsed), 60)
+    p[15] = bcd(mm % 100) if mm >= 10 else (0xf0 | (mm % 10))
+    p[16] = bcd(ss)
+    if track    is not None: p[9:11]  = _bcd4(track)
+    if total    is not None: p[12:14] = _bcd4(total)
+    if percent  is not None:
+        v = max(0, min(99, int(percent)))
+        p[31] = ((v // 10) << 4) | (v % 10)          # BCD, see the note above
+    if show_count is not None:
+        p[30] = (p[30] | 0x40) if show_count else (p[30] & ~0x40)
+    if not playing: p[7] = 0x00
+    if boundary:
+        p[22], p[23] = 0x00, 0x0f
+    return bytes(p)
+
 # ------------------------------------------------- tuner frames (reference only)
 # The bridge does not need these -- it masquerades as a disc -- but they pin down how
 # the HU says "AM"/"FM", which is what proves the disc family is the right one to copy.
@@ -186,6 +258,15 @@ VECTORS = [
     (tuner_freq(530),                               0x29),   # t=50.621  AM 530
     (tuner_freq(103500),                            0xe0),   # t=55.413  FM 103.5
     (presets(["103.5", "102.7", "104.7", "102.1", "104.5", "107.9"]), 0x3e),   # t=55.456
+    # iPhone vs USB.csv -- the iPod/USB family, UTF-16BE text
+    (ipod_nowplaying(IPOD_TITLE,  "Never Get Better"),  0x7c),   # t=32.565
+    (ipod_nowplaying(IPOD_ALBUM,  "Candles"),           0x03),   # t=32.620
+    (ipod_nowplaying(IPOD_ARTIST, "Badass Wolf Shirt"), 0x12),   # t=32.729
+    (ipod_nowplaying(IPOD_TITLE),                       0x52),   # t=6.504  clear
+    (ipod_nowplaying(IPOD_ALBUM),                       0x53),   # t=6.548  clear
+    (ipod_nowplaying(IPOD_ARTIST),                      0x50),   # t=6.594  clear
+    (ipod_status(80),                                   0x1f),   # t=0.327  elapsed 1:20
+    (ipod_status(81),                                   0x1e),   # t=1.317  elapsed 1:21
     (clock_tick(1, 27, pm=True),                    0xfd),   # t=11.857  1:27 PM
     (clock_tick(1, 28, pm=True),                    0xf2),   # t=59.514  1:28 PM
     (clock_tick(10, 33),                            0x0b),   # t=94.675  10:33 AM -- the

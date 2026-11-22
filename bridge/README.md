@@ -108,17 +108,25 @@ ran its menus. So:
 - **Group timing is loose.** The stock HU packs its beacon into ~40 ms, the HDCC spaces two
   frames 200 ms apart. Don't bother replicating the stock timing precisely.
 
-## Source selection — Disc works, iPod would be nicer
+## Use the iPod family — no CD icon needed
 
-Byte 2 of the status frame picks the source, and it was swept on the car: `0x03` Disc,
-**`0x04` iPod**, `0x01` FM, `0x05`–`0x08` various AUX modes, `0x0b` in-call.
+**The CD-icon compromise is off.** The iPod/USB family is decoded and proven on the car: source
+byte `0x06` with `op 0x50` sub-type `0x06` text in **UTF-16BE**. The iMID shows an **iPod icon**,
+renders accented and Cyrillic text, and does all of it with **nothing plugged into its own USB
+port** — which settles the one risk the design notes flagged as sharp.
 
-**Only `0x03` (Disc) renders our now-playing text.** `0x04` gives the iPod icon — which suits
-CarPlay far better — but shows no text, because each source family has its own text frame
-(disc `op 0x50`, tuner `op 0x51`, iPod something uncaptured).
+What works, driven from the laptop and verified on screen: title, album, artist, a "*n* of *m*"
+track count, and a smooth progress bar. `--mode disc` remains as a fallback; it is Latin-1 only
+and shows a CD icon.
 
-To get the iPod icon, capture the stock head unit playing a USB stick or iPod once, and decode
-its text frames. Until then the CD icon is the price of working text.
+Two encodings to get right, both found the hard way:
+
+- **Byte 31 is BCD percent (0–99)**, not a 0–255 scale. Binary makes the bar sweep to the end
+  and jump backwards as the nibbles roll past 9.
+- **Byte 30 bit `0x40`** must be set or the count is replaced by "Push SELECT for Song List".
+
+And **byte 7 must be `0x02`**: at `0x00` the iMID blanks every text field and shows only the
+icon.
 
 ## The clock: the bridge owns it
 
@@ -277,17 +285,25 @@ ran its menus. So:
 - **Group timing is loose.** The stock HU packs its beacon into ~40 ms, the HDCC spaces two
   frames 200 ms apart. Don't bother replicating the stock timing precisely.
 
-## Source selection — Disc works, iPod would be nicer
+## Use the iPod family — no CD icon needed
 
-Byte 2 of the status frame picks the source, and it was swept on the car: `0x03` Disc,
-**`0x04` iPod**, `0x01` FM, `0x05`–`0x08` various AUX modes, `0x0b` in-call.
+**The CD-icon compromise is off.** The iPod/USB family is decoded and proven on the car: source
+byte `0x06` with `op 0x50` sub-type `0x06` text in **UTF-16BE**. The iMID shows an **iPod icon**,
+renders accented and Cyrillic text, and does all of it with **nothing plugged into its own USB
+port** — which settles the one risk the design notes flagged as sharp.
 
-**Only `0x03` (Disc) renders our now-playing text.** `0x04` gives the iPod icon — which suits
-CarPlay far better — but shows no text, because each source family has its own text frame
-(disc `op 0x50`, tuner `op 0x51`, iPod something uncaptured).
+What works, driven from the laptop and verified on screen: title, album, artist, a "*n* of *m*"
+track count, and a smooth progress bar. `--mode disc` remains as a fallback; it is Latin-1 only
+and shows a CD icon.
 
-To get the iPod icon, capture the stock head unit playing a USB stick or iPod once, and decode
-its text frames. Until then the CD icon is the price of working text.
+Two encodings to get right, both found the hard way:
+
+- **Byte 31 is BCD percent (0–99)**, not a 0–255 scale. Binary makes the bar sweep to the end
+  and jump backwards as the nibbles roll past 9.
+- **Byte 30 bit `0x40`** must be set or the count is replaced by "Push SELECT for Song List".
+
+And **byte 7 must be `0x02`**: at `0x00` the iMID blanks every text field and shows only the
+icon.
 
 ## The clock: the bridge owns it
 
