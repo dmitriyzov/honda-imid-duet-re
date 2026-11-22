@@ -182,10 +182,11 @@ def periodic(link, mode, send_time, state):
             if state.get('family') == 'ipod':
                 dur = max(1, state.get('duration', 240))
                 total = state.get('total') or 0
-                link.send(E.ipod_status(state['elapsed'],
-                                        track=state['track'], total=total or state['track'],
-                                        percent=100 * state['elapsed'] // dur,
-                                        show_count=bool(total)))
+                trk, tot = (state['track'], total) if total else (1, 1)
+                # 0 would draw a FULL bar (it means "unknown"), so a real position floors at 1.
+                pct = max(1, min(99, 100 * state['elapsed'] // dur))
+                link.send(E.ipod_status(state['elapsed'], track=trk, total=tot,
+                                        percent=pct, show_count=True))
             else:
                 link.send(E.status(track=state['track'], elapsed=state['elapsed']))
             state['elapsed'] += 1
@@ -213,9 +214,12 @@ def _send_track(link, mode, state, title, artist, album):
         # The clears blank the display, so send them ONCE per real track change -- never on a
         # timer. Re-running this sequence periodically is what makes the text flicker.
         state['track'] = state.get('track', 0) % 99 + 1
+        # With no --total we cannot know the position in a list, so show "1 of 1" rather
+        # than a misleading "n of n" or the "Push SELECT for Song List" placeholder.
         total = state.get('total') or 0
-        k = dict(track=state['track'], total=total or state['track'],
-                 show_count=bool(total), percent=0)
+        k = (dict(track=state['track'], total=total, show_count=True) if total
+             else dict(track=1, total=1, show_count=True))
+        k['percent'] = 1
         link.send(E.ipod_status(0, boundary=True, **k)); time.sleep(0.040)
         link.send(E.ipod_status(0, boundary=True, **k)); time.sleep(0.043)
         for fld in (E.IPOD_TITLE, E.IPOD_ALBUM, E.IPOD_ARTIST):
@@ -256,8 +260,8 @@ def main():
                          "iPod icon; disc gives a CD icon and Latin-1 only)")
     ap.add_argument("--total", type=int, default=0, metavar="N",
                     help="how many tracks are in the list, for the \"n of N\" counter. "
-                         "Omit it and the counter is hidden -- the tool cannot know how many "
-                         "tracks you will play, and guessing produces a misleading \"n of n\"")
+                         "Omit it and the display shows \"1 of 1\" -- the tool cannot know "
+                         "how many tracks you will play, and \"n of n\" would be misleading")
     ap.add_argument("--duration", type=int, default=240, metavar="SEC",
                     help="assumed track length, used to drive the progress bar (default 240)")
     ap.add_argument("--time", action="store_true",

@@ -129,14 +129,28 @@ Four things to get right, all found on the car:
 - **Send the clear-then-populate burst only on a real track change**, never on a timer, or the
   text flickers.
 
+### Display policy for the CAN→DUET layer — decided, not derived
+
+Two cases the car's data will not always cover. These are **product decisions**, chosen
+deliberately; the protocol permits either:
+
+| Missing input | What to send | Why |
+|---|---|---|
+| **No track count / position** | `track=1, total=1`, count **shown** | Better than a misleading "n of n", and better than the "Push SELECT for Song List" placeholder, which invites a press that does nothing. |
+| **No duration or progress** | `percent=0` → **full bar** | `0x00` means "position unknown" to the iMID and draws a full bar. The iMID never draws a convincingly empty bar, so a full one is the better default than a misleadingly precise empty one. |
+
+Consequence in the builder: **`percent=0` is reserved for "unknown"**. A track genuinely at the
+start must pass `1`, not `0`. `duet_send.py` floors its computed percentage at 1 for exactly
+this reason.
+
 ### Running it
 
 ```
 python3 tools/duet/duet_send.py --port /dev/cu.usbserial-XXXX --total 12 --duration 200
 ```
 
-Then type `Title|Artist|Album`. `--total` is optional: without it the counter is hidden, because
-the tool cannot know how many tracks you will play and guessing yields a misleading "n of n".
+Then type `Title|Artist|Album`. `--total` is optional: without it the display reads "1 of 1",
+per the policy above.
 
 ⚠ **Only one process may hold the serial port.** A second one interleaves bytes mid-frame and
 the display flickers between the audio screen and "Audio Off" — which looks like a protocol
@@ -320,14 +334,28 @@ Four things to get right, all found on the car:
 - **Send the clear-then-populate burst only on a real track change**, never on a timer, or the
   text flickers.
 
+### Display policy for the CAN→DUET layer — decided, not derived
+
+Two cases the car's data will not always cover. These are **product decisions**, chosen
+deliberately; the protocol permits either:
+
+| Missing input | What to send | Why |
+|---|---|---|
+| **No track count / position** | `track=1, total=1`, count **shown** | Better than a misleading "n of n", and better than the "Push SELECT for Song List" placeholder, which invites a press that does nothing. |
+| **No duration or progress** | `percent=0` → **full bar** | `0x00` means "position unknown" to the iMID and draws a full bar. The iMID never draws a convincingly empty bar, so a full one is the better default than a misleadingly precise empty one. |
+
+Consequence in the builder: **`percent=0` is reserved for "unknown"**. A track genuinely at the
+start must pass `1`, not `0`. `duet_send.py` floors its computed percentage at 1 for exactly
+this reason.
+
 ### Running it
 
 ```
 python3 tools/duet/duet_send.py --port /dev/cu.usbserial-XXXX --total 12 --duration 200
 ```
 
-Then type `Title|Artist|Album`. `--total` is optional: without it the counter is hidden, because
-the tool cannot know how many tracks you will play and guessing yields a misleading "n of n".
+Then type `Title|Artist|Album`. `--total` is optional: without it the display reads "1 of 1",
+per the policy above.
 
 ⚠ **Only one process may hold the serial port.** A second one interleaves bytes mid-frame and
 the display flickers between the audio screen and "Audio Off" — which looks like a protocol

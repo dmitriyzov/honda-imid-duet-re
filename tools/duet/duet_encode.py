@@ -191,10 +191,11 @@ def ipod_status(elapsed=0, track=None, total=None, percent=None,
     if track    is not None: p[9:11]  = _bcd4(track)
     if total    is not None: p[12:14] = _bcd4(total)
     if percent  is not None:
-        # Clamp to 1..99, never 0: byte 31 = 0x00 makes the iMID draw a FULL bar, evidently
-        # reading it as "no position known" rather than "at the start". Verified on the car --
-        # 1, 10, 50, 90 and 99 all render correctly, 0 renders full.
-        v = max(1, min(99, int(percent)))
+        # percent=0 is NOT "at the start" -- byte 31 = 0x00 makes the iMID draw a FULL bar,
+        # reading it as "position unknown". That is deliberately kept as the way to say
+        # "no progress information", because the iMID never draws a truly empty bar anyway.
+        # A track that really is at the start should pass 1, not 0.
+        v = min(99, max(0, int(percent)))
         p[31] = ((v // 10) << 4) | (v % 10)          # BCD, see the note above
     if show_count is not None:
         p[30] = (p[30] | 0x40) if show_count else (p[30] & ~0x40)

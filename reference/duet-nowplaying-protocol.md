@@ -893,9 +893,11 @@ Every field below was established by driving that byte on the car and watching t
 ⚠ **Two traps in byte 31**, both found on the car:
 - **It is BCD, not a 0–255 scale.** Feeding it binary makes the bar run to the end and jump
   backwards as the nibbles roll past 9.
-- **`0x00` draws a FULL bar**, not an empty one — the iMID reads it as "position unknown". A
-  track starting at 0% therefore looks finished. Clamp to 1. Values 1, 10, 50, 90 and 99 were
-  each held for several seconds and all render correctly.
+- **`0x00` draws a FULL bar**, not an empty one — the iMID reads it as "position unknown".
+  Values 1, 10, 50, 90 and 99 were each held for several seconds and all render correctly.
+  A track genuinely at the start must send **1**, not 0. `0x00` is therefore useful as an
+  explicit "no progress information" signal, and the bridge uses it that way — see the display
+  policy in [../bridge/README.md](../bridge/README.md).
 
 # Tuner frames
 
