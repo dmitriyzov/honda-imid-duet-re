@@ -133,7 +133,17 @@ build needs.
 (with a head unit it reads ~12 V). So the head unit drives it; the car's ignition does not.
 **The permanent bridge must supply ACC-switched ~12 V to iMID `A30`.**
 
-**For bench testing you do not need to build that yet.** Leave the stock radio plugged in so it
+**Where to get the 12 V:** the radio's power connector has **`ConnA` pin `A24` = ACC, switched
+12 V**. That is the radio's own ACC feed, and the radio passes it to `B14` as `DUET_CONT`
+(measured ~10 V at key on, ~12 V at ACC). So a jumper from harness **`A24` → `B14`** reproduces
+exactly what the radio does, and is what both the bench test and the permanent install need
+whenever the radio is unplugged.
+
+⚠ **If you unplug the stock radio to reach the harness, you remove `DUET_CONT` with it** and
+the iMID goes completely silent — no polls, nothing to receive, and nothing you transmit is
+acted on. This looks identical to a wiring fault. Measure `B14` before debugging anything else.
+
+**For bench testing you can avoid the jumper entirely.** Leave the stock radio plugged in so it
 keeps asserting `DUET_CONT`, and disconnect only the **`DUET_RX` conductor (radio `B4` → iMID
 `A13`)** so the adapter is the only thing driving the iMID's input. The adapter's RX can share
 `A29` with the radio — listening does not conflict. With no HU and no HDCC the iMID never even
@@ -248,7 +258,17 @@ build needs.
 (with a head unit it reads ~12 V). So the head unit drives it; the car's ignition does not.
 **The permanent bridge must supply ACC-switched ~12 V to iMID `A30`.**
 
-**For bench testing you do not need to build that yet.** Leave the stock radio plugged in so it
+**Where to get the 12 V:** the radio's power connector has **`ConnA` pin `A24` = ACC, switched
+12 V**. That is the radio's own ACC feed, and the radio passes it to `B14` as `DUET_CONT`
+(measured ~10 V at key on, ~12 V at ACC). So a jumper from harness **`A24` → `B14`** reproduces
+exactly what the radio does, and is what both the bench test and the permanent install need
+whenever the radio is unplugged.
+
+⚠ **If you unplug the stock radio to reach the harness, you remove `DUET_CONT` with it** and
+the iMID goes completely silent — no polls, nothing to receive, and nothing you transmit is
+acted on. This looks identical to a wiring fault. Measure `B14` before debugging anything else.
+
+**For bench testing you can avoid the jumper entirely.** Leave the stock radio plugged in so it
 keeps asserting `DUET_CONT`, and disconnect only the **`DUET_RX` conductor (radio `B4` → iMID
 `A13`)** so the adapter is the only thing driving the iMID's input. The adapter's RX can share
 `A29` with the radio — listening does not conflict. With no HU and no HDCC the iMID never even
