@@ -48,6 +48,34 @@ held for ≥ ¼ bit time. [../tools/duet/duet_decode.py](../tools/duet/duet_deco
 and reports the pass rate; treat anything under 100% as a decode problem, not a protocol
 mystery.
 
+## ⚠ The `DUET_RX` / `DUET_TX` names do not cross — and they are the iMID's point of view
+
+`DUET_RX` is iMID **A13** *and* audio-unit **B4**; `DUET_TX` is iMID **A29** *and* audio-unit
+**B5**. There is no TX↔RX crossover, which looks wrong at first glance. Two things explain it:
+
+- **It is one wire, named once.** Automotive harness wires carry a single label end to end, and
+  the colours confirm these are continuous conductors: `A13`/`B4` are both RED, `A29`/`B5` both
+  GRN.
+- **The names are written from the iMID's perspective**, not the head unit's. Proven by
+  measurement, ACC on with no head unit connected: `DUET_TX` reads **5 V** (still driven — so
+  the *iMID* is the one driving it) and `DUET_RX` reads **0 V** (no driver left, because the
+  head unit that fed it is gone). The opposite convention predicts the opposite readings.
+
+So, unambiguously:
+
+| Wire | Driven by | To inject, you… |
+|---|---|---|
+| `DUET_RX` — iMID A13 / radio B4 (RED) | the head unit | **drive this** with the adapter's TX |
+| `DUET_TX` — iMID A29 / radio B5 (GRN) | the iMID | **listen here** with the adapter's RX |
+
+Each wire is **unidirectional** — the "bidir" in older notes was wrong. It is a two-wire full
+duplex link, and each side ACKs on its own wire.
+
+*(Aside: this also means the probes were moved between captures. In the HDCC capture Channel 0
+carried the iMID's frames, i.e. `A29`; in the silent capture `A29` was the flat idle-high
+Channel 1. Harmless — no conclusion depended on the assignment — but don't assume channel
+numbers are consistent across captures.)*
+
 ## Physical layer
 - **Async serial UART, 19,200 baud, 8 data bits, no parity, 1 stop (8N1), idle HIGH.**
   Base bit time ≈ 52.08 µs. Measured pulse widths cluster at 0.95 and 1.07 bit times
