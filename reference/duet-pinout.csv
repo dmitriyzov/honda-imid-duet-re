@@ -10,7 +10,7 @@ iMID-32P-ConnA,A9,GA_AUDIO_L+,RED,out,analog audio out (iMID->amp)
 iMID-32P-ConnA,A10,GND,BRN,-,ground
 iMID-32P-ConnA,A11,GA_BUS-,PNK,bidir,GA-Net IEBus differential bus
 iMID-32P-ConnA,A12,SH_GA_BUS,GRY,-,shield for A11/A27
-iMID-32P-ConnA,A13,DUET_RX,RED,into iMID,DUET data: head unit transmits / iMID receives. Names are from the iMID's point of view and do NOT cross between connectors - the harness wire keeps one name end to end. Drive this pin to inject.
+iMID-32P-ConnA,A13,DUET_RX,RED,out of iMID,HEAD UNIT receives / iMID TRANSMITS. Names are from the HEAD UNIT's point of view and do NOT cross between connectors - the harness wire keeps one name end to end. LISTEN here.
 iMID-32P-ConnA,A14,BACK_LT,BRN,in,reverse-gear detect
 iMID-32P-ConnA,A15,B_CAN-L,BLU,bidir,body CAN
 iMID-32P-ConnA,A16,+B_BACK_UP,RED,in,constant 12V
@@ -23,13 +23,13 @@ iMID-32P-ConnA,A24,GA_AUDIO_R-,BLK,out,analog audio out (iMID->amp)
 iMID-32P-ConnA,A25,GA_AUDIO_L-,WHT,out,analog audio out (iMID->amp)
 iMID-32P-ConnA,A26,SH_GA_AUDIO,GRY,-,shield for A8/A9/A24/A25
 iMID-32P-ConnA,A27,GA_BUS+,BLU,bidir,GA-Net IEBus differential bus
-iMID-32P-ConnA,A29,DUET_TX,GRN,out of iMID,DUET data: iMID transmits / head unit receives. Measured 5 V idle with NO head unit connected - the iMID drives it. Listen on this pin.
+iMID-32P-ConnA,A29,DUET_TX,GRN,into iMID,HEAD UNIT transmits / iMID RECEIVES. DRIVE this pin to inject now-playing. Verified live 2026-11-22: text appeared on the iMID when driven here.
 iMID-32P-ConnA,A30,DUET_CONT,LT GRN,-,DUET control/wake-enable (tie to ACC to enable)
 iMID-32P-ConnA,A31,B_CAN-H,PNK,bidir,body CAN
 iMID-32P-ConnA,A32,GA_SYS_ON,PNK,-,MID wake (driven ~10V internally; ground to wake)
 AudioUnit-20P-ConnB,B3,B_CAN-L,BLU,bidir,body CAN <-> iMID A15
-AudioUnit-20P-ConnB,B4,DUET_RX,RED,out of head unit,Same wire as iMID A13 (RED) - no crossover. Measured 0 V with no head unit: undriven.
-AudioUnit-20P-ConnB,B5,DUET_TX,GRN,into head unit,Same wire as iMID A29 (GRN) - no crossover. Measured 5 V with no head unit: driven by the iMID.
+AudioUnit-20P-ConnB,B4,DUET_RX,RED,into head unit,Same wire as iMID A13 - no crossover. The iMID transmits here; the head unit listens. Adapter RX goes here.
+AudioUnit-20P-ConnB,B5,DUET_TX,GRN,out of head unit,Same wire as iMID A29 - no crossover. The head unit transmits here; the iMID listens. Adapter TX goes here (unplug B5 from the radio first).
 AudioUnit-20P-ConnB,B13,B_CAN-H,PNK,bidir,body CAN <-> iMID A31
 AudioUnit-20P-ConnB,B14,DUET_CONT,LT GRN,-,DUET control/wake <-> iMID A30
 AudioUnit-20P-ConnB,B15,SH_DUET,GRY,-,shield for B4/B5 (use as capture ground ref)

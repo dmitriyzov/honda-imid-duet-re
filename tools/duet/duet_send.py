@@ -152,7 +152,11 @@ def periodic(link, mode, send_time, state):
     last_cycle = last_status = 0.0
     while not link.stop.is_set():
         now = time.monotonic()
-        if now - last_cycle >= HDCC_PERIOD:
+        # The idle beacon and the ~1 s status are MUTUALLY EXCLUSIVE: the beacon means
+        # "nothing is playing", so sending both makes the iMID flip to the clock and back
+        # once per beacon. Once a source is playing, the status frame IS the presence signal.
+        playing = mode in ("disc", "full") and state.get('playing')
+        if not playing and now - last_cycle >= HDCC_PERIOD:
             last_cycle = now
             for item in cycle_frames(mode, send_time, state):
                 if link.stop.is_set():
@@ -161,7 +165,7 @@ def periodic(link, mode, send_time, state):
                     time.sleep(item[1])
                 else:
                     link.send(item); time.sleep(0.012)
-        if mode == "full" and now - last_status >= 1.0:
+        if playing and now - last_status >= 1.0:
             last_status = now
             link.send(E.status(track=state['track'], elapsed=state['elapsed']))
             state['elapsed'] += 1
@@ -169,17 +173,32 @@ def periodic(link, mode, send_time, state):
 
 
 def send_track(link, mode, state, title, artist, album):
-    if mode in ("disc", "full"):
-        link.send(E.source_mode(E.SRC_CD))       # announce the source first
-        time.sleep(0.045)
-    if mode == "full":
-        link.send(E.status(track=state['track'], elapsed=0))
-        time.sleep(0.030)
-    for p in E.track(title, artist, album):      # 3 clears, then 3 populated
-        link.send(p)
-        time.sleep(0.045)
-    state['track'] = state['track'] % 99 + 1
-    state['elapsed'] = 0
+    """Reproduce the head unit's track-change sequence exactly.
+
+    The iMID will not accept now-playing text that simply arrives. In every capture the text
+    is preceded by a status frame with the change-pending bit set, and the frames either side
+    of a track boundary carry byte 34 = 0x0f. Sending text without that is accepted and ACKed
+    but silently not displayed -- verified live on the car.
+    """
+    if mode == "text":
+        for p in E.track(title, artist, album):
+            link.send(p); time.sleep(0.045)
+        return
+    trk = state['track']
+    link.send(E.status(trk, state['elapsed'], changing=True, boundary=True)); time.sleep(0.040)
+    link.send(E.status(trk, state['elapsed'], boundary=True));                time.sleep(0.043)
+    trk = trk % 99 + 1
+    link.send(E.status(trk, 0, boundary=True));                               time.sleep(0.028)
+    for fld in (E.TITLE, E.ALBUM, E.ARTIST):                 # clear all three first
+        link.send(E.nowplaying(fld)); time.sleep(0.045)
+    link.send(E.status(trk, 0, boundary=True));                               time.sleep(0.480)
+    link.send(E.status(trk, 1, boundary=True));                               time.sleep(0.029)
+    link.send(E.nowplaying(E.TITLE,  title));  time.sleep(0.045)
+    link.send(E.nowplaying(E.ALBUM,  album));  time.sleep(0.045)
+    link.send(E.nowplaying(E.ARTIST, artist)); time.sleep(0.045)
+    state['track'] = trk
+    state['elapsed'] = 2
+    state['playing'] = True
 
 
 def main():
@@ -222,7 +241,7 @@ def main():
         ser = serial.Serial(a.port, BAUD, bytesize=8, parity=PARITY, stopbits=1, timeout=0.1)
 
     link = Link(ser, do_ack=not a.no_ack)
-    state = {'track': 1, 'elapsed': 0}
+    state = {'track': 1, 'elapsed': 0, 'playing': False}
     threading.Thread(target=link.ack_loop, daemon=True).start()
     threading.Thread(target=periodic, args=(link, a.mode, a.time, state), daemon=True).start()
 

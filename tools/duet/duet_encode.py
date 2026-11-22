@@ -100,7 +100,7 @@ def source_mode(mode=SRC_CD):
     p[2] = mode
     return bytes(p)
 
-def status(track=1, elapsed=0, fields=(0x41, 0x40, 0x42)):
+def status(track=1, elapsed=0, fields=(0x41, 0x40, 0x42), changing=False, boundary=False):
     """op 0x30 len 42 -- disc status, ~1 s while a disc plays.
 
     Byte 2 = 0x03 is the source selector: this frame, plus op 0x50 text, is what makes
@@ -120,6 +120,11 @@ def status(track=1, elapsed=0, fields=(0x41, 0x40, 0x42)):
     p[13] = bcd(mm % 100) if mm >= 10 else (0xf0 | (mm % 10))
     p[14] = bcd(ss)
     p[35:38] = bytes(fields)
+    # Byte 34 = 0x0f while a track's text has not been sent yet; byte 39 bit 7 announces a
+    # pending track change. VERIFIED LIVE 2026-11-22: without this pair the iMID renders the
+    # elapsed time but ignores the now-playing text entirely.
+    if boundary: p[34] = 0x0f
+    if changing: p[39] |= 0x80
     return bytes(p)
 
 # ------------------------------------------------- tuner frames (reference only)

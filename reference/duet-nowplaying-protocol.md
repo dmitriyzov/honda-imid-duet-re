@@ -48,40 +48,30 @@ held for ≥ ¼ bit time. [../tools/duet/duet_decode.py](../tools/duet/duet_deco
 and reports the pass rate; treat anything under 100% as a decode problem, not a protocol
 mystery.
 
-## ⚠ The `DUET_RX` / `DUET_TX` names do not cross — and they are the iMID's point of view
+## ⚠ The `DUET_RX` / `DUET_TX` names do not cross — they are the HEAD UNIT's point of view
 
 `DUET_RX` is iMID **A13** *and* audio-unit **B4**; `DUET_TX` is iMID **A29** *and* audio-unit
-**B5**. There is no TX↔RX crossover, which looks wrong at first glance. Two things explain it:
+**B5**. There is no TX↔RX crossover, because the harness wire carries one label end to end
+(confirmed by continuity: iMID `A29` is the same net as radio `B5`).
 
-- **It is one wire, named once.** Automotive harness wires carry a single label end to end.
-  **Confirmed by continuity test** (2026-11-22): iMID `A29` is the same net as radio `B5`.
-  The colours agree — `A13`/`B4` are both RED, `A29`/`B5` both GRN.
-- **The names are written from the iMID's perspective**, not the head unit's. Proven by
-  measurement, ACC on with no head unit connected: `DUET_TX` reads **5 V** (still driven — so
-  the *iMID* is the one driving it) and `DUET_RX` reads **0 V** (no driver left, because the
-  head unit that fed it is gone). The opposite convention predicts the opposite readings.
+**The label is written from the head unit's side:**
 
-So, unambiguously:
+| Wire | Head unit | iMID | To inject, you… |
+|---|---|---|---|
+| `DUET_TX` — iMID A29 / radio B5 | **transmits** | receives | **drive this** with the adapter's TX |
+| `DUET_RX` — iMID A13 / radio B4 | receives | **transmits** | **listen here** with the adapter's RX |
 
-| Wire | Driven by | To inject, you… |
-|---|---|---|
-| `DUET_RX` — iMID A13 / radio B4 (RED) | the head unit | **drive this** with the adapter's TX |
-| `DUET_TX` — iMID A29 / radio B5 (GRN) | the iMID | **listen here** with the adapter's RX |
+**Verified live, 2026-11-22**: driving `B5` made the iMID display our now-playing text, and
+listening on `B4` returned its `0x06` acknowledgements, one per frame.
 
-**The label is the net's name, not a port direction at each end.** Only one device drives each
-net, so "TX to TX" is not a contention problem: on the `DUET_TX` net the iMID drives and the
-radio listens, and on `DUET_RX` the radio drives and the iMID listens. Each wire is
-**unidirectional** — the "bidir" in older notes was wrong. Confirmed in the captures, where one
-wire carries only iMID frames and ACKs and the other only head-unit frames; it is a two-wire
-full duplex link and each side ACKs on its own wire.
+⚠ **An earlier revision of this document asserted the opposite** (the iMID's point of view),
+reasoning from a voltage measurement taken with `DUET_CONT` at 0 V: `DUET_TX` read 5 V and
+`DUET_RX` 0 V. That is equally consistent with the correct reading — with its DUET disabled the
+iMID tri-states its output (`DUET_RX`, 0 V) while its receiver input stays pulled up
+(`DUET_TX`, 5 V). Two hypotheses fitted and the wrong one was picked. **Idle voltage cannot
+settle the direction; only driving the line can.**
 
-⚠ **Wiring an adapter by label alone gets it backwards.** The adapter's TX goes to the pin
-labelled `DUET_RX`, and the adapter's RX to the pin labelled `DUET_TX`.
-
-*(Aside: this also means the probes were moved between captures. In the HDCC capture Channel 0
-carried the iMID's frames, i.e. `A29`; in the silent capture `A29` was the flat idle-high
-Channel 1. Harmless — no conclusion depended on the assignment — but don't assume channel
-numbers are consistent across captures.)*
+Each wire is unidirectional: a two-wire full duplex link, each side ACKing on its own wire.
 
 ## Physical layer
 - **Async serial UART, 19,200 baud, 8 data bits, EVEN parity, 1 stop — `8E1` — idle HIGH.**
@@ -873,6 +863,30 @@ band switch, before the real list.
   strength. **Inferred.**
 - byte 3 = `05` on AM, `00` on FM; byte 5 = `00` on AM, `0x22` on FM. Band/mode flags,
   undecoded.
+
+## ✅ Confirmed working on the car — 2026-11-22
+
+Now-playing text was driven onto a 2012-14 iMID from a laptop through a USB-TTL adapter, with
+the head unit's `DUET_TX` conductor unplugged. The iMID rendered the title, album and artist,
+and ACKed every frame (84 ACKs, one per frame). Three things had to be right, and each one had
+been wrong at some point in this document:
+
+1. **8E1, not 8N1.** An 8N1 transmitter's bytes are structurally invalid; the iMID discards
+   them in silence. See the physical-layer section.
+2. **Drive `DUET_TX` (iMID A29 / radio B5), listen on `DUET_RX` (A13 / B4).** The labels are
+   the head unit's point of view. See the naming section.
+3. **Never send the idle beacon while a source is playing.** They are mutually exclusive, and
+   sending both makes the display flip to the clock and back once per beacon. While playing,
+   the ~1 s status frame *is* the presence signal.
+
+And one more, which is what separates "ACKed" from "displayed":
+
+4. **Text alone is ACKed but not shown.** The iMID only takes now-playing text that arrives
+   inside a track-change sequence: a status frame with the **change-pending bit** (byte 39
+   bit 7) set, and the frames around the boundary carrying **byte 34 = `0x0f`**. Send the
+   three clears, then the three populated frames, as the head unit does. Without the flags the
+   iMID shows the elapsed time and nothing else. `send_track()` in
+   [../tools/duet/duet_send.py](../tools/duet/duet_send.py) reproduces the exact sequence.
 
 ## Undecoded frames
 Seen on the same wire, checksums all clean, payloads stable across captures:
