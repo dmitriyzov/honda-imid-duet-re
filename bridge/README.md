@@ -150,6 +150,25 @@ keeps asserting `DUET_CONT`, and disconnect only the **`DUET_RX` conductor (radi
 brings up its DUET transmitter — 67 s of capture, zero frames, one wire flat idle-high — and
 `DUET_CONT` is the likely enable. Never probe or drive it: static ~12 V.
 
+## Bench-session traps (learned the hard way, 2026-11-22)
+
+- **A floating adapter RX input looks exactly like a working link.** An unconnected FTDI input
+  picks up noise and emits structured, repeating garbage at a plausible rate, and the RX LED
+  blinks convincingly. 6750 bytes arrived this way with **zero** valid frames. Always check the
+  frame count, never the LED. A quick confirmation: re-listen at several baud rates — real
+  traffic frames cleanly at exactly one of them, noise frames at none.
+- **The loopback jumper the board ships with is not a defect**, but leaving it on while wired to
+  the car ties your TX output to the iMID's TX output. Remove it before connecting, and use it
+  beforehand to prove the adapter.
+- **`python3 -I` hides pyserial** (isolated mode drops user site-packages). Use plain `python3`.
+- **Use `/dev/cu.*`, never `/dev/tty.*`** — the `tty` device blocks on open and the program
+  hangs before transmitting anything, which looks like "nothing happened".
+- **Driving a wire proves only that you drive it**, not that it reaches the far end. A line that
+  dips when you transmit may still be open at the iMID.
+- **Both DUET wires idle at 5 V once `DUET_CONT` is asserted**, so idle voltage cannot tell them
+  apart in a live system. It only works with `DUET_CONT` off, where the iMID's output reads 5 V
+  and its input reads 0 V.
+
 ## Still unknown on the DUET side
 
 Exactly one thing: **whether now-playing text needs anything beyond the two presence frames.**
@@ -274,6 +293,25 @@ keeps asserting `DUET_CONT`, and disconnect only the **`DUET_RX` conductor (radi
 `A29` with the radio — listening does not conflict. With no HU and no HDCC the iMID never even
 brings up its DUET transmitter — 67 s of capture, zero frames, one wire flat idle-high — and
 `DUET_CONT` is the likely enable. Never probe or drive it: static ~12 V.
+
+## Bench-session traps (learned the hard way, 2026-11-22)
+
+- **A floating adapter RX input looks exactly like a working link.** An unconnected FTDI input
+  picks up noise and emits structured, repeating garbage at a plausible rate, and the RX LED
+  blinks convincingly. 6750 bytes arrived this way with **zero** valid frames. Always check the
+  frame count, never the LED. A quick confirmation: re-listen at several baud rates — real
+  traffic frames cleanly at exactly one of them, noise frames at none.
+- **The loopback jumper the board ships with is not a defect**, but leaving it on while wired to
+  the car ties your TX output to the iMID's TX output. Remove it before connecting, and use it
+  beforehand to prove the adapter.
+- **`python3 -I` hides pyserial** (isolated mode drops user site-packages). Use plain `python3`.
+- **Use `/dev/cu.*`, never `/dev/tty.*`** — the `tty` device blocks on open and the program
+  hangs before transmitting anything, which looks like "nothing happened".
+- **Driving a wire proves only that you drive it**, not that it reaches the far end. A line that
+  dips when you transmit may still be open at the iMID.
+- **Both DUET wires idle at 5 V once `DUET_CONT` is asserted**, so idle voltage cannot tell them
+  apart in a live system. It only works with `DUET_CONT` off, where the iMID's output reads 5 V
+  and its input reads 0 V.
 
 ## Still unknown on the DUET side
 
