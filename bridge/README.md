@@ -128,18 +128,14 @@ message and the ACK responder independently and check the iMID's clock menu in e
 combinations. The two mixed rows tell you which lever matters, and either answer is the one the
 build needs.
 
-**Two-minute multimeter test worth doing first:** measure iMID `A30` (`DUET_CONT`) to ground,
-ACC on, with **nothing connected** — no head unit, no HDCC. Measured with a head unit attached
-it reads ~12 V, but that is true under either hypothesis and so proves nothing.
+**`DUET_CONT` — measured and settled.** ACC on with nothing connected: `A30` reads **0 V**
+(with a head unit it reads ~12 V). So the head unit drives it; the car's ignition does not.
+**The permanent bridge must supply ACC-switched ~12 V to iMID `A30`.**
 
-- **~0 V** → the head unit asserts `DUET_CONT`, and **the bridge must assert it too**.
-- **~12 V** → it comes from the car's ignition, the bridge can ignore it, and the reason the
-  iMID stays mute with nothing attached is something we have not identified.
-
-While set up that way, also read `A29` and `A13`. (Measure only; never connect `A30` to the
-analyzer or the adapter.)
-
-Also: **leave the car's `DUET_CONT` wire alone.** With no HU and no HDCC the iMID never even
+**For bench testing you do not need to build that yet.** Leave the stock radio plugged in so it
+keeps asserting `DUET_CONT`, and disconnect only the **`DUET_RX` conductor (radio `B4` → iMID
+`A13`)** so the adapter is the only thing driving the iMID's input. The adapter's RX can share
+`A29` with the radio — listening does not conflict. With no HU and no HDCC the iMID never even
 brings up its DUET transmitter — 67 s of capture, zero frames, one wire flat idle-high — and
 `DUET_CONT` is the likely enable. Never probe or drive it: static ~12 V.
 
@@ -236,18 +232,14 @@ message and the ACK responder independently and check the iMID's clock menu in e
 combinations. The two mixed rows tell you which lever matters, and either answer is the one the
 build needs.
 
-**Two-minute multimeter test worth doing first:** measure iMID `A30` (`DUET_CONT`) to ground,
-ACC on, with **nothing connected** — no head unit, no HDCC. Measured with a head unit attached
-it reads ~12 V, but that is true under either hypothesis and so proves nothing.
+**`DUET_CONT` — measured and settled.** ACC on with nothing connected: `A30` reads **0 V**
+(with a head unit it reads ~12 V). So the head unit drives it; the car's ignition does not.
+**The permanent bridge must supply ACC-switched ~12 V to iMID `A30`.**
 
-- **~0 V** → the head unit asserts `DUET_CONT`, and **the bridge must assert it too**.
-- **~12 V** → it comes from the car's ignition, the bridge can ignore it, and the reason the
-  iMID stays mute with nothing attached is something we have not identified.
-
-While set up that way, also read `A29` and `A13`. (Measure only; never connect `A30` to the
-analyzer or the adapter.)
-
-Also: **leave the car's `DUET_CONT` wire alone.** With no HU and no HDCC the iMID never even
+**For bench testing you do not need to build that yet.** Leave the stock radio plugged in so it
+keeps asserting `DUET_CONT`, and disconnect only the **`DUET_RX` conductor (radio `B4` → iMID
+`A13`)** so the adapter is the only thing driving the iMID's input. The adapter's RX can share
+`A29` with the radio — listening does not conflict. With no HU and no HDCC the iMID never even
 brings up its DUET transmitter — 67 s of capture, zero frames, one wire flat idle-high — and
 `DUET_CONT` is the likely enable. Never probe or drive it: static ~12 V.
 

@@ -441,7 +441,35 @@ Two things follow:
 below.** The discriminating measurement is `DUET_CONT` at A30 with **nothing** connected — see
 the warning at the end of this section.
 
-### Why the iMID stays silent — `DUET_CONT` is the likely gate
+### Why the iMID stays silent — `DUET_CONT`, **now Verified**
+
+**Measured 2026-11-22, ACC on, nothing connected to DUET** (no head unit, no HDCC):
+
+| Pin | Reading |
+|---|---|
+| `DUET_CONT` (A30) | **0 V** |
+| `DUET_RX` (A13 / radio B4) | 0 V |
+| `DUET_TX` (A29 / radio B5) | **5 V** |
+
+`DUET_CONT` is **0 V with no head unit but ~12 V with one**, so it is **driven by the head unit
+(or the HDCC), not by the car's ignition circuit.** The hypothesis predicted exactly this and
+the alternative — that it comes from the car — is ruled out.
+
+**Consequence for the bridge: it must assert `DUET_CONT` itself.** Supplying ACC-switched ~12 V
+to iMID A30 is what the stock head unit does there (~10 V at key on, ~12 V at ACC).
+
+Two refinements this also settles:
+
+- **`DUET_CONT` is a logical enable, not a power gate.** The iMID held its own `DUET_TX` at a
+  clean 5 V idle with `DUET_CONT` at 0 V — the transmitter was powered and in a valid idle
+  state, and the iMID simply chose not to speak.
+- **It explains the silent capture's two channels.** `DUET_TX` reads 5 V and `DUET_RX` 0 V with
+  nothing connected, which matches the capture exactly: the wire that sat flat idle-high for
+  67 s was the iMID's own `DUET_TX`, and the one carrying 1210 edges/s of noise was `DUET_RX` —
+  an unterminated conductor with no driver at either end. Ordinary floating-wire pickup, not a
+  misbehaving output.
+
+### The original reasoning, for the record
 
 The trigger is **not** received frames. In the HDCC capture the iMID's first poll is at
 **t=25.726** and the HDCC's first frame at **t=30.431** — the iMID polled **4.7 s before it had
