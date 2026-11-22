@@ -108,6 +108,16 @@ ran its menus. So:
 - **Group timing is loose.** The stock HU packs its beacon into ~40 ms, the HDCC spaces two
   frames 200 ms apart. Don't bother replicating the stock timing precisely.
 
+## The clock is not ours to control — tested and settled
+
+**Neither option below works.** Tested on the car: reproducing the HDCC's DUET traffic exactly
+(with the radio removed and `DUET_CONT` jumpered from ACC) leaves the clock menu **frozen**,
+and sending the time message with a deliberately wrong value for 60 s **does not move the
+iMID's clock**. The deciding factor is not on DUET — most likely B_CAN, which is where the
+HDCC also sits. Leave the clock alone; the head unit and the iMID settle it between themselves.
+
+<details><summary>The superseded plan (kept so it is not re-derived)</summary>
+
 ## The clock is a design choice, not a problem to solve
 
 Comparing three setups on the car (nothing on DUET / Metra HDCC / stock HU) shows the iMID lets
@@ -251,6 +261,16 @@ ran its menus. So:
   missing ACK as the reason something does not work.
 - **Group timing is loose.** The stock HU packs its beacon into ~40 ms, the HDCC spaces two
   frames 200 ms apart. Don't bother replicating the stock timing precisely.
+
+## The clock is not ours to control — tested and settled
+
+**Neither option below works.** Tested on the car: reproducing the HDCC's DUET traffic exactly
+(with the radio removed and `DUET_CONT` jumpered from ACC) leaves the clock menu **frozen**,
+and sending the time message with a deliberately wrong value for 60 s **does not move the
+iMID's clock**. The deciding factor is not on DUET — most likely B_CAN, which is where the
+HDCC also sits. Leave the clock alone; the head unit and the iMID settle it between themselves.
+
+<details><summary>The superseded plan (kept so it is not re-derived)</summary>
 
 ## The clock is a design choice, not a problem to solve
 

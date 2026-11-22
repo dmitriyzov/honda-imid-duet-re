@@ -888,6 +888,35 @@ And one more, which is what separates "ACKed" from "displayed":
    iMID shows the elapsed time and nothing else. `send_track()` in
    [../tools/duet/duet_send.py](../tools/duet/duet_send.py) reproduces the exact sequence.
 
+## ❌ The clock is NOT controllable from DUET — tested 2026-11-22
+
+Three tests on the car, with a USB-TTL adapter driving the line:
+
+| Configuration | iMID clock menu |
+|---|---|
+| Our keep-alives, byte-identical to the HDCC's, **stock radio removed**, `DUET_CONT` jumpered from ACC | **frozen** |
+| Same, with the stock radio still plugged in | **frozen** |
+| A Metra HDCC in place of all of the above (earlier capture) | **editable** |
+
+And separately: sending `op 0x3a` with a deliberately wrong time (7:11 AM) every beacon for
+60 s **did not move the iMID's clock** — it stayed on its own 2:24.
+
+So neither lever works. We cannot unlock the menu, and we cannot set the time. Since our DUET
+traffic is byte-for-byte what the HDCC sends and the outcome differs, **the deciding factor is
+not on DUET.** The likely path is **B_CAN**: the HDCC is wired to B_CAN-L/H, and during the
+HDCC clock adjustment the iMID transmitted nothing on DUET but polls — that transaction
+happened on another bus entirely.
+
+This retires the earlier "(a) time message vs (b) ACKing" question: **both hypotheses are
+wrong.** `op 0x3a` is evidently informational on this link, not authoritative.
+
+**Not yet excluded:** the iMID might only take a DUET time at power-up or on a minute rollover,
+rather than at any moment. One ACC cycle with the time message running would close that off.
+
+**Practical impact: low.** The bridge's job is now-playing text, which works. The clock is
+Honda's own business between the head unit and the iMID over B_CAN, and the CarPlay head unit
+will be on B_CAN doing whatever Honda intended.
+
 ## Undecoded frames
 Seen on the same wire, checksums all clean, payloads stable across captures:
 
