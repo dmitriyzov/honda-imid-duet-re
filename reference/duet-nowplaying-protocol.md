@@ -422,6 +422,25 @@ channel is which doesn't matter here — neither carries frames either way.
 
 ⚠ The capture has no usable DUET content; don't try to re-decode it for frames.
 
+### Measured voltages (2026-11-19, stock head unit connected)
+
+| Pin | Key out | Key in (pos 0) | Key on | ACC / engine |
+|---|---|---|---|---|
+| `DUET_CONT` (A30) | 0 V | 0 V | **~10 V** | **~12 V** |
+| `DUET_TX` (A29) | **5.1 V**, for ~45 s after key-out | **5.1 V** | 5.1 V | 5.1 V |
+
+Two things follow:
+
+- **The DUET line is 5 V logic.** Settled — set a level-switching adapter to 5 V.
+- **`DUET_CONT` tracks ignition, and rises before the iMID is fully up.** It is live at "key on",
+  one position before the iMID starts talking.
+- `DUET_TX` idles high **even at key-in and for ~45 s after key-out**, so something holds that
+  line through a delayed power-down. It is not a line that goes limp with the ignition.
+
+⚠ **These were taken with the stock head unit connected, so they do NOT yet test the hypothesis
+below.** The discriminating measurement is `DUET_CONT` at A30 with **nothing** connected — see
+the warning at the end of this section.
+
 ### Why the iMID stays silent — `DUET_CONT` is the likely gate
 
 The trigger is **not** received frames. In the HDCC capture the iMID's first poll is at
@@ -430,9 +449,21 @@ received anything**. So something out-of-band enables its transmitter.
 
 `DUET_CONT` (iMID **A30** ← audio unit **B14**) is the obvious candidate: the pinout describes
 it as a control/wake-enable tied to ACC, and it is exactly what is missing when the head unit is
-unplugged and present when either the HU or the HDCC is installed. **Inferred** — `DUET_CONT`
-was not probed, and must not be: it is a static ~12 V line that will destroy a 3.3 V input.
-Confirm it with a **multimeter**, not the analyzer.
+unplugged and present when either the HU or the HDCC is installed. **Inferred.** Probe it with a
+**multimeter only** — it is a static ~12 V line that will destroy a 3.3 V input or an analyzer.
+
+⚠ **The hypothesis is falsifiable and has not been tested.** Measuring A30 with a head unit
+*connected* (as above) cannot distinguish the two possibilities, because both predict ~12 V:
+
+| | A30 with nothing connected, ACC on |
+|---|---|
+| the head unit / HDCC **drives** `DUET_CONT` | **~0 V** → hypothesis holds, and the bridge must assert it |
+| `DUET_CONT` comes from the car's ignition circuit | **~12 V** → **hypothesis is dead**; `DUET_CONT` was energised during the silent capture and something *else* keeps the iMID mute |
+
+So the one measurement worth taking is **A30, ACC on, no head unit and no HDCC.** While set up
+that way, also read **A29** and **A13** — the silent capture had one wire flat idle-high and the
+other carrying floating noise, and these two readings say which wire was which and whether the
+noisy one was simply a dangling unterminated conductor.
 
 ### What "setting incomplete" implies
 

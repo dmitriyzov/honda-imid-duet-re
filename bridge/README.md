@@ -70,9 +70,7 @@ exactly this. See the source section of the protocol reference for the evidence.
 
 ## The test session, in order
 
-1. **Before touching anything**, with the key on, put a multimeter on the stock radio's
-   `DUET_TX` and read the idle voltage (DUET idles high, so it is ~3.3 V or ~5 V). Set the
-   adapter's jumper to match. No divider is needed with the FT232RL board.
+1. **Set the adapter's jumper to 5 V** — `DUET_TX` measured 5.1 V idle. No divider needed.
 2. Wire TX → `A13`, RX → `A29`, GND → `SH_DUET`/chassis. **Leave `DUET_CONT` (A30) alone** — it
    must stay energised or the iMID will not say a word — and make sure nothing else is driving
    `A13` at the same time as the adapter.
@@ -130,12 +128,16 @@ message and the ACK responder independently and check the iMID's clock menu in e
 combinations. The two mixed rows tell you which lever matters, and either answer is the one the
 build needs.
 
-**Two-minute multimeter test worth doing first:** measure iMID `A30` (`DUET_CONT`) to ground
-with ACC on, once with the HDCC connected and once with nothing connected. If it reads ~12 V
-with the HDCC and ~0 V without, the HDCC is the thing asserting it and **the bridge must assert
-it too** — which changes the wiring plan. If it reads ~12 V both ways, it comes from the car's
-ACC and the bridge can ignore it. This is the cheapest open question left, and it needs no
-adapter. (Measure only; never connect it to the analyzer or the adapter.)
+**Two-minute multimeter test worth doing first:** measure iMID `A30` (`DUET_CONT`) to ground,
+ACC on, with **nothing connected** — no head unit, no HDCC. Measured with a head unit attached
+it reads ~12 V, but that is true under either hypothesis and so proves nothing.
+
+- **~0 V** → the head unit asserts `DUET_CONT`, and **the bridge must assert it too**.
+- **~12 V** → it comes from the car's ignition, the bridge can ignore it, and the reason the
+  iMID stays mute with nothing attached is something we have not identified.
+
+While set up that way, also read `A29` and `A13`. (Measure only; never connect `A30` to the
+analyzer or the adapter.)
 
 Also: **leave the car's `DUET_CONT` wire alone.** With no HU and no HDCC the iMID never even
 brings up its DUET transmitter — 67 s of capture, zero frames, one wire flat idle-high — and
@@ -170,15 +172,13 @@ the property that matters here, and it makes the wiring simpler than the alterna
 the adapter's `TXD` idles at the voltage you selected. Leave the adapter's `VCC` pin
 unconnected — only `TXD`, `RXD` and `GND` are used.
 
-Which position? **Measure the car first:** key on, multimeter on the stock radio's `DUET_TX`.
-DUET idles high, so it reads ~3.3 V or ~5 V; match the jumper to it. If `--mode hdcc` then
+Which position? **5 V — measured.** `DUET_TX` idles at **5.1 V** on this car (and does so from
+key-in onward, holding for ~45 s after key-out). If `--mode hdcc` then
 shows nothing, treat it as a level, ground or wiring problem rather than a protocol one.
 
 ## The test session, in order
 
-1. **Before touching anything**, with the key on, put a multimeter on the stock radio's
-   `DUET_TX` and read the idle voltage (DUET idles high, so it is ~3.3 V or ~5 V). Set the
-   adapter's jumper to match. No divider is needed with the FT232RL board.
+1. **Set the adapter's jumper to 5 V** — `DUET_TX` measured 5.1 V idle. No divider needed.
 2. Wire TX → `A13`, RX → `A29`, GND → `SH_DUET`/chassis. **Leave `DUET_CONT` (A30) alone** — it
    must stay energised or the iMID will not say a word — and make sure nothing else is driving
    `A13` at the same time as the adapter.
@@ -236,12 +236,16 @@ message and the ACK responder independently and check the iMID's clock menu in e
 combinations. The two mixed rows tell you which lever matters, and either answer is the one the
 build needs.
 
-**Two-minute multimeter test worth doing first:** measure iMID `A30` (`DUET_CONT`) to ground
-with ACC on, once with the HDCC connected and once with nothing connected. If it reads ~12 V
-with the HDCC and ~0 V without, the HDCC is the thing asserting it and **the bridge must assert
-it too** — which changes the wiring plan. If it reads ~12 V both ways, it comes from the car's
-ACC and the bridge can ignore it. This is the cheapest open question left, and it needs no
-adapter. (Measure only; never connect it to the analyzer or the adapter.)
+**Two-minute multimeter test worth doing first:** measure iMID `A30` (`DUET_CONT`) to ground,
+ACC on, with **nothing connected** — no head unit, no HDCC. Measured with a head unit attached
+it reads ~12 V, but that is true under either hypothesis and so proves nothing.
+
+- **~0 V** → the head unit asserts `DUET_CONT`, and **the bridge must assert it too**.
+- **~12 V** → it comes from the car's ignition, the bridge can ignore it, and the reason the
+  iMID stays mute with nothing attached is something we have not identified.
+
+While set up that way, also read `A29` and `A13`. (Measure only; never connect `A30` to the
+analyzer or the adapter.)
 
 Also: **leave the car's `DUET_CONT` wire alone.** With no HU and no HDCC the iMID never even
 brings up its DUET transmitter — 67 s of capture, zero frames, one wire flat idle-high — and
