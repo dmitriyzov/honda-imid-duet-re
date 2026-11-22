@@ -999,22 +999,50 @@ the car behaves with its stock radio, and the bridge sets the time itself.
 **Design consequence: the bridge needs a time source** — the car's clock off B_CAN, or a small
 RTC. It cannot delegate to the iMID.
 
-## ⚠ Rendering requires more than DUET — open
+## ⚠ What else the iMID needs before it will render — narrowed, 2026-11-22
 
 With the stock radio **fully unplugged** (and `DUET_CONT` jumpered from harness `A24`), the
-iMID **acknowledges every frame and displays nothing** — 485 ACKs, no text, no clock update.
-Restoring `DUET_SH`, `DUET_CONT` and the radio's **Audio Unit Connector A (24P)** brings
-rendering back immediately.
+iMID **acknowledges every frame and displays nothing** — 485 ACKs, no text. Reconnecting part
+of the radio brings rendering back immediately.
 
-So something that connector carries is a precondition for the iMID rendering DUET content at
-all. It is **not** B_CAN — the radio's B_CAN pins were disconnected throughout, including
-during every successful run.
+**The minimal set that works**, established by reconnecting one plug at a time:
 
-**This matters for the permanent install**, which will not have a stock radio in it. The next
-test is to narrow it: with everything working, pull Connector A while keeping the `A24` → `B14`
-jumper, and see whether rendering survives. Candidates on that connector are `A1` (GND), `A3`
-(+B constant), `A24` (ACC), `A12` (`SCTY_RADIO_SW`, the anti-theft interlock) and `A21`
-(`SWD+B`, amp remote-enable).
+| Connector | Connected? |
+|---|---|
+| **Audio Unit Connector A (24P)** — power: `A1` GND, `A3` +B, `A24` ACC | **yes** |
+| **Connector B (20P)** | **only `B14` `DUET_CONT` and `B15` `SH_DUET`** — no other pin |
+| Connector C (14P) | no |
+| Connector D (3P) | no |
+| Connector E (8P) | no |
+
+### What this rules out
+
+- **GA-Net is not involved.** The suspicion that the iMID must be told over GA-Net that
+  something is playing before it will enter now-playing mode is **disproven** — Connector C
+  was never reconnected.
+- **B_CAN is not involved.** `B3`/`B13` were never reconnected either, in this or any
+  successful run.
+- Connectors **D** and **E** play no part.
+
+### The likely answer, and the test that settles it
+
+With only Connector A attached, **the radio cannot communicate on any bus** — no DUET, no
+B_CAN, no GA-Net. So it is almost certainly not *doing* anything. What Connector A gives it is
+**power**, and the only thing a powered radio then contributes is **driving `DUET_CONT` at
+`B14`**.
+
+Which makes the simplest explanation: **`DUET_CONT` alone is the requirement, and the earlier
+`A24` → `B14` jumper was not actually delivering it.** That jumper's voltage at `B14` was never
+measured.
+
+**Test:** remove the radio entirely, fit the `A24` → `B14` jumper, and **measure `B14`**. If it
+reads ~0 V the jumper was faulty and this whole question collapses to "energise `DUET_CONT`" —
+which the bridge already plans to do. If it reads ~12 V and rendering still fails, then
+Connector A supplies something real and `A12` (`SCTY_RADIO_SW`, the anti-theft interlock) and
+`A21` (`SWD+B`, amp remote-enable) are the candidates.
+
+**Until that is settled, the permanent install should assume `DUET_CONT` must be driven the way
+the radio drives it**, not merely tied to ACC.
 
 ## Undecoded frames
 Seen on the same wire, checksums all clean, payloads stable across captures:

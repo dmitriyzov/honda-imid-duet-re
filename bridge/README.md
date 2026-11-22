@@ -260,11 +260,15 @@ sequence, and the status frame must be present. See the protocol reference.
 
 What remains:
 
-- **Rendering needs something from the radio's 24-pin Connector A.** With the radio *fully*
-  unplugged the iMID ACKs every frame and displays nothing; restoring `DUET_SH`, `DUET_CONT`
-  and Connector A brings it straight back. It is **not** B_CAN — those pins were disconnected
-  throughout. **This matters for the permanent install**, which has no stock radio. Narrow it
-  by pulling Connector A while keeping the `A24`→`B14` jumper.
+- **Rendering needs more than DUET, but much less than a whole radio.** The minimal working
+  set is **Connector A (24P) power + `B14` `DUET_CONT` + `B15` `SH_DUET`** — connectors C, D
+  and E stay unplugged, and so does every other pin of B. That **rules out GA-Net and B_CAN**:
+  with only Connector A attached the radio cannot talk on any bus, so it is contributing
+  **power**, and the only thing a powered radio then does is drive `DUET_CONT`.
+  **Likely answer:** `DUET_CONT` alone is the requirement and the earlier `A24`→`B14` jumper
+  simply was not delivering it — its voltage at `B14` was never measured.
+  **Test:** remove the radio, fit the jumper, measure `B14`. ~0 V means the jumper was faulty
+  and this question collapses into "energise `DUET_CONT`", which is already the plan.
 - **The iMID's clock menu cannot be unlocked** from DUET. Unexplained; the HDCC manages it
   somehow. Harmless — the bridge sets the clock instead.
 - **No numeric elapsed time** appears in iPod mode. The progress bar may simply replace it;

@@ -46,10 +46,11 @@ firmware section in [01-duet-imid-bridge.md](01-duet-imid-bridge.md).
 
 - An explicit "HU present" **bit** (vs. the heartbeat's mere presence) — needs a
   HU-unplugged capture to diff.
-- **Why rendering needs the radio's 24-pin Connector A.** With the stock radio *fully*
-  unplugged the iMID ACKs every frame and displays nothing. Restoring `DUET_SH`, `DUET_CONT`
-  and Connector A fixes it. Not B_CAN — those pins were disconnected throughout. This matters
-  for the permanent install, which has no stock radio.
+- **Why rendering needs the radio's Connector A.** Minimal working set: Connector A (24P)
+  power + `B14` `DUET_CONT` + `B15` `SH_DUET`. Connectors C, D, E and the rest of B stay
+  unplugged — so **GA-Net and B_CAN are both ruled out**. Since a radio with only power cannot
+  talk on any bus, the likely answer is that `DUET_CONT` alone matters and the earlier
+  `A24`→`B14` jumper was not delivering it. Measuring `B14` with that jumper settles it.
 - **Why the iMID's clock menu cannot be unlocked** from DUET, when the Metra HDCC manages it.
   Harmless in practice: the bridge sets the clock itself.
 **Decided, not open:** the metadata source. CarPlay will be made to report as **CD (or USB)**
