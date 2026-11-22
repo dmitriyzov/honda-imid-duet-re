@@ -28,7 +28,7 @@ Settled by a physical ablation on the working stock-HU + iMID pair:
 
 **Now-playing is on DUET.** The earlier "handshake only", "~350 kbit/s PWM", and "GA-Net by
 elimination" readings were all wrong and are retired. DUET is plain **async serial, 19,200
-baud 8N1, idle high** (base bit ≈ 52 µs), DLE/STX/ETX framed, ASCII payload. ("DUET" is a
+baud 8E1 (even parity), idle high** (base bit ≈ 52 µs), DLE/STX/ETX framed, ASCII payload. ("DUET" is a
 harness/signal name — it appears in **zero** head-unit firmware strings.)
 
 ## Two separate buses on the iMID connector — **Verified** (pinout)

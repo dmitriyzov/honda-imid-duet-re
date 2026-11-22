@@ -2,7 +2,8 @@
 """
 Decode a Saleae CSV capture of a Honda DUET line (HU <-> 2012-14 iMID).
 
-DUET physical layer: async serial, 19200 baud, 8N1, idle HIGH.
+DUET physical layer: async serial, 19200 baud, **8E1** (8 data bits, EVEN parity, 1 stop),
+idle HIGH. NOT 8N1 -- an 8N1 transmitter's frames are rejected by the iMID.
 Framing: DLE/STX/ETX  ->  10 02  <payload...>  10 03  <checksum>
          (a 0x10 inside the payload is byte-stuffed as 10 10)
 Checksum: 0x13 XOR (XOR of all payload bytes).
@@ -76,7 +77,11 @@ def deglitch(tt, ll, minw=MIN_WIDTH*BIT):
     return ot, ol, dropped
 
 def uart_bytes(tt, ll, bit=BIT):
-    """8N1 LSB-first, idle high. Start = falling edge; sample each bit at its centre."""
+    """8E1 LSB-first, idle high. Start = falling edge; sample each bit at its centre.
+
+    The 8 data bits are read the same way regardless of parity, so this also decodes a
+    capture correctly if you (wrongly) think the line is 8N1 -- which is how the parity
+    bit went unnoticed for so long. Bit 9 is parity, bit 10 the stop bit."""
     def lvl(t):
         k = bisect.bisect_right(tt, t) - 1
         return ll[k] if k >= 0 else 1

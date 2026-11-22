@@ -21,7 +21,7 @@ than anything CarPlay-specific, which is what the firmware work in the sibling
   full head-unit
   imitation; the ACK responder runs in all of them.
 
-**You do not need an ESP32 to test.** DUET is ordinary 19,200 8N1 serial, so a $5 USB-TTL
+**You do not need an ESP32 to test.** DUET is ordinary 19,200 **8E1** serial, so a $5 USB-TTL
 adapter plus `duet_send.py` does everything the sketch does, with a prompt instead of a
 firmware flash. The ESP32 only earns its place in the finished install, where the bridge has
 to run standalone in the car and read the head unit's bus for itself.

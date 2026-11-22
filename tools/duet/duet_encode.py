@@ -10,7 +10,7 @@ that every byte -- including the zero padding and the checksum -- matches.
   python3 -I duet_encode.py                 # self-test against captured frames
   python3 -I duet_encode.py "Title" "Artist" "Album"   # print frames to send
 
-Send the bytes at 19200 8N1, idle high. The iMID replies 0x06 per frame on its own
+Send the bytes at 19200 **8E1** (even parity), idle high. The iMID replies 0x06 per frame on its own
 wire; nothing has to be answered.
 """
 import sys

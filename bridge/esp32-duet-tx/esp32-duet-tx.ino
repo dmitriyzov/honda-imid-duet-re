@@ -1,7 +1,7 @@
 // CarPlay -> 2012-14 iMID bridge, DUET transmit side.
 //
 // What this does today: drives the iMID's DUET_RX line with now-playing frames at
-// 19200 8N1. The frame builder is duet_tx.h, verified byte-for-byte against captured
+// 19200 8E1 (EVEN parity). The frame builder is duet_tx.h, verified byte-for-byte against captured
 // head-unit frames. That half is done and testable on its own.
 //
 // What it does NOT do yet: get the metadata. See bridge/README.md -- the CarPlay
@@ -47,8 +47,9 @@ static void dly(unsigned ms) { delay(ms); }
 
 void setup() {
   Serial.begin(115200);
-  // SERIAL_8N1, idle high, no inversion -- matches the captured line.
-  Duet.begin(DUET_BAUD, SERIAL_8N1, PIN_DUET_RX, PIN_DUET_TX);
+  // SERIAL_8E1 -- EVEN parity, idle high, no inversion. The line is NOT 8N1: frames
+  // sent without the parity bit are structurally invalid and the iMID ignores them.
+  Duet.begin(DUET_BAUD, SERIAL_8E1, PIN_DUET_RX, PIN_DUET_TX);
   Serial.println(F("DUET TX ready. Send: Title|Artist|Album"));
 }
 

@@ -59,6 +59,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import duet_encode as E
 
 BAUD = 19200
+PARITY = 'E'        # DUET is 8E1 -- EVEN parity, not 8N1. 8N1 frames are rejected.
 HDCC_PERIOD = 4.992      # measured, and rock-steady in both HDCC captures
 HDCC_PAIR_GAP = 0.200    # the HDCC spaces its two keep-alives this far apart
 MODES = ("hdcc", "text", "disc", "full")
@@ -218,7 +219,7 @@ def main():
                  "  If it IS installed, you are probably running with python3 -I:\n"
                  "  isolated mode hides user site-packages. Drop the -I.\n"
                  "  Otherwise:  python3 -m pip install pyserial")
-        ser = serial.Serial(a.port, BAUD, bytesize=8, parity='N', stopbits=1, timeout=0.1)
+        ser = serial.Serial(a.port, BAUD, bytesize=8, parity=PARITY, stopbits=1, timeout=0.1)
 
     link = Link(ser, do_ack=not a.no_ack)
     state = {'track': 1, 'elapsed': 0}

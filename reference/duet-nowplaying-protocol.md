@@ -84,7 +84,14 @@ Channel 1. Harmless — no conclusion depended on the assignment — but don't a
 numbers are consistent across captures.)*
 
 ## Physical layer
-- **Async serial UART, 19,200 baud, 8 data bits, no parity, 1 stop (8N1), idle HIGH.**
+- **Async serial UART, 19,200 baud, 8 data bits, EVEN parity, 1 stop — `8E1` — idle HIGH.**
+  ⚠ **Not 8N1.** Earlier revisions of this document said 8N1, and every decode built on it was
+  still correct, because reading 8 data bits after the start bit gives the right value whether
+  or not a parity bit follows. But a *transmitter* set to 8N1 emits structurally invalid bytes,
+  and the iMID silently ignores every one of them. Confirmed on the raw waveform: of 6222 bytes
+  in `iMid, cd, fm, clock.csv`, **6221 have even parity** (the exception is a known glitched
+  frame) and the stop bit is high in all 6222. Confirmed again live: a receiver at 8N1 gets 0
+  valid frames where one at 8E1 gets 100%.
   Base bit time ≈ 52.08 µs. Measured pulse widths cluster at 0.95 and 1.07 bit times
   (rise/fall asymmetry), integer multiples thereafter — a clean 19,200 line.
   (NOT the ~350 kbit/s PWM from an older forum capture — that was a different unit.)
@@ -220,7 +227,7 @@ The other iMID frame, op `0xd7` (`08 d7 00 00 05 00 00 00 00`), was sent once at
 
 # The other DUET frame types
 
-All HU→iMID, all DLE/STX/ETX, same 19,200 8N1, same checksum.
+All HU→iMID, all DLE/STX/ETX, same 19,200 8E1, same checksum.
 
 ## `29 30 03` — **disc** status, not a presence heartbeat — 42-byte payload
 ```

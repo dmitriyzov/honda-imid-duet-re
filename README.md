@@ -28,7 +28,7 @@ other there.
 
 | Area | State |
 |---|---|
-| DUET now-playing protocol | **DECODED & checksum-verified.** 19,200 8N1 idle-high, DLE/STX/ETX framing, ASCII payload, type byte (Title/Album/Artist), checksum `0x13 ^ xor(payload)` — [reference/duet-nowplaying-protocol.md](reference/duet-nowplaying-protocol.md) |
+| DUET now-playing protocol | **DECODED & checksum-verified.** 19,200 **8E1** (even parity) idle-high, DLE/STX/ETX framing, ASCII payload, type byte (Title/Album/Artist), checksum `0x13 ^ xor(payload)` — [reference/duet-nowplaying-protocol.md](reference/duet-nowplaying-protocol.md) |
 | Which bus carries now-playing | **Verified by physical ablation.** It is **DUET** — unplugging GA-Net and both B_CAN wires leaves titles working; unplugging DUET_RX blanks the title on the next track change |
 | Frame structure | **Verified on 721/722 frames.** `10 02 <len> <op> <data> 10 03 <ck>`, where `len` = payload length − 1. Each type is an (op, len) pair; op `0x50` = display/info, byte 2 selects now-playing text vs clock |
 | Handshake | **Verified.** The link is *symmetric* — both sides send framed messages and both ACK with `0x06`. The **iMID is the initiator**: at power-up it polls with op `0xd4` in ~30 ms bursts until the head unit answers, and only then does the HU transmit. **Answering is optional, not a gate** — the Metra HDCC never answers and the iMID works regardless, so replying only stops the polling |

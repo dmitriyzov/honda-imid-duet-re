@@ -5,7 +5,7 @@
 // tools/duet/duet_encode.py (16/16 vectors).
 //
 // You supply one function:
-//     void duet_put(const uint8_t *buf, size_t n);   // write to a 19200 8N1 UART
+//     void duet_put(const uint8_t *buf, size_t n);   // write to a 19200 8E1 UART
 // and call duet_send_track() when the metadata changes.
 
 #ifndef DUET_TX_H
