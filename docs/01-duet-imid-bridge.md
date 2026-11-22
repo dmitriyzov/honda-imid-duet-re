@@ -153,17 +153,20 @@ Masquerading as iPod is viable: the iMID demonstrably renders iPod-family DUET f
 against CD is 32 characters per field instead of 64, bought with UTF-16BE and correct
 accented/Cyrillic rendering.
 
-**UNTESTED, and it matters:** in every capture the iPhone was attached to the iMID's own port.
+✅ **TESTED 2026-11-22 — the risk did not materialise.** iPod-family frames were driven onto the
+iMID with **nothing attached to its USB port**, and it rendered title, album and artist (with
+Cyrillic), a track counter and a progress bar. The iMID does **not** gate its iPod screen on a
+locally present device. The paragraph below is kept as the record of the concern.
+
+~~**UNTESTED, and it matters:**~~ in every capture the iPhone was attached to the iMID's own port.
 We have therefore only ever seen the iMID render iPod text *while it also had the device*. The
 bridge scenario is the opposite — **nothing on the iMID's USB port**. If the iMID gates its iPod
 screen on a locally-present device, DUET iPod frames could be ignored in exactly the configuration
 the bridge needs. That is the surviving remnant of the old "may be ignored" worry, now sharpened
 to a single testable question.
 
-Mitigation if it bites: **fall back to the CD family**, which is unambiguously HU-owned and
-proven to render with no device anywhere (`great-duet-capture.csv`). Cost is Latin-1 only.
-First bench test with the adapter should therefore be: send iPod-family frames with the iMID's
-USB port **empty**, and see whether text appears.
+Mitigation, now unnecessary: fall back to the CD family (`--family disc`), Latin-1 only. The
+bench test proposed here was run and passed, so iPod is the default.
 
 ## The Metra HDCC / AXHN-1 — a working CAN→DUET reference
 

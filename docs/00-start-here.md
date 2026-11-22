@@ -46,14 +46,16 @@ firmware section in [01-duet-imid-bridge.md](01-duet-imid-bridge.md).
 
 - An explicit "HU present" **bit** (vs. the heartbeat's mere presence) — needs a
   HU-unplugged capture to diff.
-- Whether the iMID requires the HU's periodic traffic (the ~5.15 s idle beacon group, or the
-  ~1 s media status), or the clear-then-populate burst, before it accepts injected
-  now-playing. One in-car session with `tools/duet/duet_send.py` answers it. **Presence itself
-  is no longer open** — the Metra HDCC holds the link with only `10 30` + `71 60` every ~5 s —
-  but whether *text* needs more than that is untested, because the HDCC sends no text.
+- **Why rendering needs the radio's 24-pin Connector A.** With the stock radio *fully*
+  unplugged the iMID ACKs every frame and displays nothing. Restoring `DUET_SH`, `DUET_CONT`
+  and Connector A fixes it. Not B_CAN — those pins were disconnected throughout. This matters
+  for the permanent install, which has no stock radio.
+- **Why the iMID's clock menu cannot be unlocked** from DUET, when the Metra HDCC manages it.
+  Harmless in practice: the bridge sets the clock itself.
 **Decided, not open:** the metadata source. CarPlay will be made to report as **CD (or USB)**
-upstream, so the bridge reads the CD/USB external-display path that already carries track text
-— not anything CarPlay-specific. Cost: a CD icon instead of cover art. See
+upstream, so the bridge reads the external-display path that already carries track text — not
+anything CarPlay-specific. **The CD icon is no longer the cost**: the iPod/USB family is
+decoded and renders with an iPod icon and UTF-16 text. Cover art remains out of reach. See
 [../bridge/README.md](../bridge/README.md) and the sibling
 [honda-sasanqua-re](https://github.com/dmitriyzov/honda-sasanqua-re) repo.
 
@@ -71,6 +73,12 @@ AM, FM and a clock adjustment):
   `op 0x32` byte 2 is only a disc indicator. Both of the hypotheses recorded earlier were
   wrong about the mechanism, but the CD-masquerade recipe they both predicted is correct.
 - The tuner frames, incidentally: `op 0xdf` frequency (24-bit kHz), `op 0x51` preset labels.
+
+**Solved at the bench, 2026-11-22 — the DUET side now works end to end.** The line is **8E1**,
+not 8N1 (an 8N1 transmitter is silently ignored); drive `DUET_TX` and listen on `DUET_RX` (the
+labels are the *head unit's* point of view); never send the idle beacon while a source plays;
+and text is only accepted inside a track-change sequence. The **iPod/USB family** was decoded
+from `iPhone vs USB.csv` and is now the default masquerade.
 
 **Solved by `Saleae Logic captures/iMid, HDCC - changing clock.csv`** (stock HU unplugged, a
 Metra HDCC-01 driving the line):

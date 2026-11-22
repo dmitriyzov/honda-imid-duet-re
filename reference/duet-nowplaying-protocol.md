@@ -4,8 +4,9 @@ How the Honda head unit sends **Title / Album / Artist** to the 2012–14 iMID o
 line. Decoded from logic-analyzer captures of the proven combo (stock HU playing a CD, iMID
 showing the text), with known track titles as the crib.
 
-Confidence: **Verified** — every frame in every capture checksums clean (721/722 across the
-five usable captures, both directions; the single exception is one glitched iMID poll), the ASCII matches the crib, and the frame builder in
+Confidence: **Verified** — every frame in every capture checksums clean (**1122/1123** across
+the ten usable captures, both directions; the single exception is one glitched iMID poll), the
+ASCII matches the crib, and the frame builder in
 [../bridge/esp32-duet-tx/duet_tx.h](../bridge/esp32-duet-tx/duet_tx.h) reproduces captured
 frames byte for byte.
 
@@ -25,14 +26,23 @@ Source captures (not in this repo — in the parent `CR-V Radio/` directory):
 - `Saleae Logic captures/iMid, stock HU, USB music.csv` and
   `… USB music, switching songs.csv` — **the USB/iPod family**, and the proof that text
   is UTF-16BE. 86 frames each, 100% clean. The first switches USB → CD mid-capture.
+- `Saleae Logic captures/iPhone vs USB.csv` — an iPhone on the port. 61 frames. **The source
+  of the iPod status-frame layout**: byte 2 = `0x06`, and the `op 0x50` sub-`0x06` text frames.
+- `Saleae Logic captures/Russian songs.csv` — 151 frames, the UTF-16 crib (Cyrillic titles).
+- `Saleae Logic captures/connecting HDCC.csv` — HDCC plugged in with the car off, then key and
+  ACC in stages. 8 frames. Shows **DUET wakes at ACC, not key-on**, and that the HDCC's
+  power-on blink is not a DUET transaction.
+- `Saleae Logic captures/iMid, no HU, no HDCC, setting clock.csv` — **no DUET content**, and
+  that is the finding: with no peer the iMID never brings up its transmitter. Don't re-decode.
 - `digital-1.csv` — **no DUET content.** 1.5 M rows, but both DUET probes recorded only noise
   (≈350 k sub-microsecond spikes, zero framed bytes at any glitch threshold). `CAN_H` in it
   *is* real 125 kbit/s B_CAN. Don't spend time re-decoding its DUET columns.
 
-**Provenance.** The two good captures were taken with **SL1**; `digital.csv`,
-`Good-duet-capture.csv` and `digital-1.csv` are earlier **SL2** attempts. That matches what the
-data shows — the SL2 files are the noisy/empty ones — so prefer SL1 for DUET work, and treat
-an SL2 capture as suspect until it decodes 100% clean.
+**Provenance.** `digital.csv`, `Good-duet-capture.csv` and `digital-1.csv` are early **SL2**
+attempts and are the noisy/empty ones; everything since was taken with **SL1** and decodes
+100% clean. Prefer SL1, and treat any capture that does not decode cleanly as suspect before
+blaming the protocol. (The SL1/SL2 split is correlated, not proven causal — probe placement
+and grounding would explain it equally well.)
 
 ## ⚠ Read this before decoding any capture
 
@@ -129,7 +139,7 @@ DLE STX                        DLE ETX
 checksum = 0x13  XOR  (XOR of every payload byte)
 ```
 (payload = the de-stuffed bytes between `10 02` and `10 03`; padding `00`s don't affect it).
-Verified on all 722 frames across the five usable captures, both directions, and on every frame type — not just
+Verified on all 1123 frames across the ten usable captures, both directions, and on every frame type — not just
 now-playing.
 
 ## Now-playing payload — **length solved**

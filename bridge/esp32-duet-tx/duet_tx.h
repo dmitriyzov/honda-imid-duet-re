@@ -6,6 +6,9 @@
 //
 // You supply one function:
 //     void duet_put(const uint8_t *buf, size_t n);   // write to a 19200 8E1 UART
+//
+// Two families: the iPod/USB one (preferred -- iPod icon, UTF-16) and the disc one (CD icon,
+// Latin-1). See reference/duet-nowplaying-protocol.md.
 // and call duet_send_track() when the metadata changes.
 
 #ifndef DUET_TX_H
@@ -104,6 +107,72 @@ static void duet_send_clock(uint8_t hh, uint8_t mm, uint8_t state, int pm) {
     p[7]  = pm ? 0x02 : 0x01;
     p[9]  = (uint8_t)(((hh / 10) << 4) | (hh % 10));
     p[10] = (uint8_t)(((mm / 10) << 4) | (mm % 10));
+    duet_put(f, duet_wrap(p, sizeof p, f));
+}
+
+
+
+/* Four packed BCD digits across two bytes, 0xF blanking leading zeros: 7 -> ff f7. */
+static void duet_bcd4(unsigned v, uint8_t *out) {
+    unsigned d[4], i;
+    for (i = 0; i < 4; i++) { d[3 - i] = (v > 0 || i == 0) ? (v % 10u) : 0xfu; v /= 10u; }
+    for (i = 0; i < 4; i++) if (d[i] == 0 && i < 3 && d[i + 1] == 0xfu) d[i] = 0xfu;
+    out[0] = (uint8_t)((d[0] << 4) | d[1]);
+    out[1] = (uint8_t)((d[2] << 4) | d[3]);
+}
+
+/* ---------------------------------------------------------------- iPod / USB family
+ * The preferred masquerade: the iMID shows an iPod icon rather than a CD, renders UTF-16
+ * (accented and Cyrillic text confirmed on the car), and works with nothing plugged into the
+ * iMID's own USB port. Costs 32 characters per field instead of the disc family's 64.
+ * Verified end-to-end 2026-11-22; see reference/duet-nowplaying-protocol.md.
+ */
+#define DUET_IPOD_TITLE  0x50
+#define DUET_IPOD_ALBUM  0x51
+#define DUET_IPOD_ARTIST 0x52
+#define DUET_IPOD_MAX_CHARS 32          /* UTF-16 code units, not bytes */
+
+/* One text field. `utf16be` is big-endian UTF-16, `units` its length in code units. */
+static void duet_send_ipod_field(uint8_t field, const uint16_t *utf16be, size_t units) {
+    uint8_t p[DUET_NP_LEN], f[DUET_FRAME_MAX];
+    size_t i, n = 0;
+    memset(p, 0, sizeof p);
+    p[0] = 0x46; p[1] = 0x50; p[2] = 0x06; p[3] = 0x01; p[4] = 0x00; p[5] = field;
+    if (utf16be && units) {
+        if (units > DUET_IPOD_MAX_CHARS) units = DUET_IPOD_MAX_CHARS;
+        p[6] = 0x02;                                  /* text tag */
+        for (i = 0; i < units; i++) {
+            p[7 + n++] = (uint8_t)(utf16be[i] >> 8);
+            p[7 + n++] = (uint8_t)(utf16be[i] & 0xff);
+        }
+    }
+    duet_put(f, duet_wrap(p, sizeof p, f));
+}
+
+/* op 0x30 len 32 -- iPod/USB status.
+ *   elapsed_s  elapsed seconds (sent, but this mode never displays a numeric time)
+ *   track,total  shown as "<track> of <total>"; pass show_count=0 to hide the counter
+ *   percent    progress bar, 1..99. ** 0 means "position unknown" and draws a FULL bar **,
+ *              which is the deliberate way to say "no progress info" -- a track really at
+ *              the start must pass 1. See the display policy in bridge/README.md.
+ *   boundary   set for the frames around a track change
+ */
+static void duet_send_ipod_status(unsigned elapsed_s, unsigned track, unsigned total,
+                                  int show_count, unsigned percent, int boundary) {
+    static const uint8_t tmpl[32] = {
+        0x1f,0x30,0x06,0x00,0x01,0x00,0x00,0x02, 0xff,0xf2,0x70,0xff,0x22,0x52,0xff,0xf1,
+        0x20,0x00,0x00,0xff,0xff,0xff,0x08,0x00, 0x50,0x51,0x52,0x00,0x00,0x00,0x1e,0x40 };
+    uint8_t p[32], f[DUET_FRAME_MAX];
+    unsigned mm = elapsed_s / 60u, ss = elapsed_s % 60u;
+    memcpy(p, tmpl, sizeof p);
+    p[15] = (uint8_t)(mm >= 10u ? (((mm / 10u) << 4) | (mm % 10u)) : (0xf0u | mm));
+    p[16] = (uint8_t)(((ss / 10u) << 4) | (ss % 10u));
+    duet_bcd4(track, &p[9]);
+    duet_bcd4(total, &p[12]);
+    if (percent > 99u) percent = 99u;
+    p[31] = (uint8_t)(((percent / 10u) << 4) | (percent % 10u));
+    p[30] = (uint8_t)(show_count ? (p[30] | 0x40) : (p[30] & (uint8_t)~0x40));
+    if (boundary) { p[22] = 0x00; p[23] = 0x0f; }
     duet_put(f, duet_wrap(p, sizeof p, f));
 }
 

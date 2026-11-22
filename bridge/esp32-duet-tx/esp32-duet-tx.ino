@@ -11,15 +11,28 @@
 // Bluetooth/USB/CD source, which the head unit does describe on B_CAN.
 //
 // The link is SYMMETRIC: both sides send DLE/STX/ETX frames and both ACK with 0x06.
-// At power-up the iMID polls with an op-0xd4 frame every ~320 ms until it is answered, so
-// this sketch ACKs every complete frame the iMID sends. Do not remove that -- the captured
-// head unit answers those polls before it begins transmitting.
+// At power-up the iMID polls with an op-0xd4 frame until something transmits. ACKing those
+// polls is OPTIONAL -- a Metra HDCC never answers and the iMID works anyway -- but this
+// sketch does it, because it stops the polling and keeps a capture readable.
 //
-// Wiring: ESP32 TX pin -> iMID DUET_RX (A13). Common ground with the iMID.
-// DUET idles HIGH and the iMID's receiver is 5 V-tolerant TTL-ish, but LEVEL-SHIFT
-// 3.3 V -> 5 V if the iMID does not latch frames. NEVER connect DUET_CONT (A30): it
-// is a static ~12 V enable and will destroy a 3.3 V pin.
-// The iMID ACKs each frame with 0x06 on DUET_TX (A29). Reading it is optional.
+// WIRING -- the signal names are the HEAD UNIT's point of view, so they do NOT cross:
+//   ESP32 TX  -> DUET_TX   (iMID A29 / radio B5)   the head unit transmits here
+//   ESP32 RX  <- DUET_RX   (iMID A13 / radio B4)   the iMID transmits here
+//   GND       -> SH_DUET (B15) or chassis
+// Wiring it by label alone inverts this and nothing works. Verified on the car 2026-11-22.
+//
+// LEVELS: the line measured 5.1 V idle on this car, so a 3.3 V ESP32 pin MUST be level
+// shifted to 5 V -- this is not optional.
+//
+// DUET_CONT (A30 / B14) must be ENERGISED or the iMID never transmits at all and ignores
+// everything sent to it -- it is driven by the head unit, not by the car, so with the radio
+// removed the bridge must supply ACC-switched ~12 V to it (harness A24 is that ACC feed).
+// NEVER connect it to a GPIO: it is a static ~12 V line and will destroy a 3.3 V pin.
+
+// NOTE: tools/duet/duet_send.py is the reference implementation and is ahead of this
+// sketch -- it speaks the iPod/USB family (iPod icon, UTF-16 text, track counter, progress
+// bar), which is the preferred masquerade. duet_tx.h now has those builders too
+// (duet_send_ipod_field / duet_send_ipod_status); this sketch still drives the disc family.
 
 #include "duet_tx.h"
 
@@ -27,14 +40,16 @@
 #define MODE_SERIAL 1     // type "Title|Artist|Album" into the USB serial monitor
 #define MODE_BCAN   0     // read the head unit's B_CAN meter frames (see bridge/README.md)
 
-static const int PIN_DUET_TX = 17;   // -> iMID DUET_RX
-static const int PIN_DUET_RX = 16;   // <- iMID DUET_TX (ACK, optional)
+static const int PIN_DUET_TX = 17;   // -> DUET_TX  (iMID A29 / radio B5), via level shifter
+static const int PIN_DUET_RX = 16;   // <- DUET_RX  (iMID A13 / radio B4)
 
-#define SEND_HEARTBEAT 0  // UNTESTED: whether the iMID requires the HU's op-0x30 status
-                          // frame before it will accept now-playing. Try 0 first.
-                          // Note the captured HU sends op 0x30 (~1 s) only while a source
-                          // is PLAYING, and a 5-frame idle beacon group every ~5.15 s
-                          // otherwise -- the two are mutually exclusive.
+#define SEND_HEARTBEAT 1  // REQUIRED, not optional. Settled on the car: now-playing text
+                          // sent on its own is ACKed and then silently discarded. The iMID
+                          // only accepts text that arrives inside a track-change sequence,
+                          // with the ~1 s op-0x30 status frame present.
+                          // The status and the idle beacon are MUTUALLY EXCLUSIVE: send the
+                          // beacon only when nothing is playing, or the display flips to the
+                          // clock and back once per beacon.
 
 HardwareSerial Duet(2);
 

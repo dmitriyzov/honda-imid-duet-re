@@ -45,8 +45,14 @@ In a text mode, type at the prompt and watch the display:
   .                                         clear all three fields
 
 WIRING -- read bridge/README.md first.
-  adapter TX  -> iMID DUET_RX (A13)      adapter GND -> iMID GND / SH_DUET (required)
-  adapter RX  <- iMID DUET_TX (A29)      never touch DUET_CONT (A30): static ~12 V
+The signal names are the HEAD UNIT's point of view, so they do NOT cross. Wiring by label
+alone inverts this and nothing works.
+
+  adapter TX  -> DUET_TX  (iMID A29 / radio B5)   the head unit transmits here
+  adapter RX  <- DUET_RX  (iMID A13 / radio B4)   the iMID transmits here
+  adapter GND -> SH_DUET (B15) or chassis         (required)
+  never touch DUET_CONT (A30 / B14): static ~12 V -- but it MUST be energised, or the
+  iMID never transmits and ignores everything sent to it.
 
 The iMID will not say a word unless DUET_CONT (A30) is energised -- with no head unit
 and no HDCC it never even powers its transmitter. So leave the car's DUET_CONT intact,
