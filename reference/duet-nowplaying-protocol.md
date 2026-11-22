@@ -888,10 +888,14 @@ Every field below was established by driving that byte on the car and watching t
 | 15–16 | elapsed time, 4 BCD digits `mmss`. **No numeric time is displayed in this mode** — the progress bar replaces it — but the head unit sends it anyway |
 | 25–27 | `50 51 52`, the field codes this source offers |
 | **30** | bit `0x40` shows the "*n* of *m*" count. Clear, and the iMID shows "Push SELECT for Song List" instead. The captured template has `0x1e`, i.e. the count hidden |
-| **31** | progress bar, **BCD percent 0–99** |
+| **31** | progress bar, **BCD percent, 1–99** |
 
-⚠ **Byte 31 is BCD, not a 0–255 scale.** Feeding it binary makes the bar run to the end and
-jump backwards as the nibbles roll past 9 — which is how the encoding was identified.
+⚠ **Two traps in byte 31**, both found on the car:
+- **It is BCD, not a 0–255 scale.** Feeding it binary makes the bar run to the end and jump
+  backwards as the nibbles roll past 9.
+- **`0x00` draws a FULL bar**, not an empty one — the iMID reads it as "position unknown". A
+  track starting at 0% therefore looks finished. Clamp to 1. Values 1, 10, 50, 90 and 99 were
+  each held for several seconds and all render correctly.
 
 # Tuner frames
 

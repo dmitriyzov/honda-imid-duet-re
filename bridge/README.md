@@ -119,14 +119,28 @@ What works, driven from the laptop and verified on screen: title, album, artist,
 track count, and a smooth progress bar. `--mode disc` remains as a fallback; it is Latin-1 only
 and shows a CD icon.
 
-Two encodings to get right, both found the hard way:
+Four things to get right, all found on the car:
 
-- **Byte 31 is BCD percent (0–99)**, not a 0–255 scale. Binary makes the bar sweep to the end
-  and jump backwards as the nibbles roll past 9.
+- **Byte 31 is BCD percent, and must never be 0.** It is not a 0–255 scale — binary makes the
+  bar sweep to the end and jump backwards as the nibbles roll past 9 — and `0x00` draws a
+  **full** bar, so a track starting at 0% looks finished. Clamp to 1–99.
 - **Byte 30 bit `0x40`** must be set or the count is replaced by "Push SELECT for Song List".
+- **Byte 7 must be `0x02`**: at `0x00` the iMID blanks every text field and shows only the icon.
+- **Send the clear-then-populate burst only on a real track change**, never on a timer, or the
+  text flickers.
 
-And **byte 7 must be `0x02`**: at `0x00` the iMID blanks every text field and shows only the
-icon.
+### Running it
+
+```
+python3 tools/duet/duet_send.py --port /dev/cu.usbserial-XXXX --total 12 --duration 200
+```
+
+Then type `Title|Artist|Album`. `--total` is optional: without it the counter is hidden, because
+the tool cannot know how many tracks you will play and guessing yields a misleading "n of n".
+
+⚠ **Only one process may hold the serial port.** A second one interleaves bytes mid-frame and
+the display flickers between the audio screen and "Audio Off" — which looks like a protocol
+fault and is not. `pkill -f duet_send.py` first if unsure.
 
 ## The clock: the bridge owns it
 
@@ -296,14 +310,28 @@ What works, driven from the laptop and verified on screen: title, album, artist,
 track count, and a smooth progress bar. `--mode disc` remains as a fallback; it is Latin-1 only
 and shows a CD icon.
 
-Two encodings to get right, both found the hard way:
+Four things to get right, all found on the car:
 
-- **Byte 31 is BCD percent (0–99)**, not a 0–255 scale. Binary makes the bar sweep to the end
-  and jump backwards as the nibbles roll past 9.
+- **Byte 31 is BCD percent, and must never be 0.** It is not a 0–255 scale — binary makes the
+  bar sweep to the end and jump backwards as the nibbles roll past 9 — and `0x00` draws a
+  **full** bar, so a track starting at 0% looks finished. Clamp to 1–99.
 - **Byte 30 bit `0x40`** must be set or the count is replaced by "Push SELECT for Song List".
+- **Byte 7 must be `0x02`**: at `0x00` the iMID blanks every text field and shows only the icon.
+- **Send the clear-then-populate burst only on a real track change**, never on a timer, or the
+  text flickers.
 
-And **byte 7 must be `0x02`**: at `0x00` the iMID blanks every text field and shows only the
-icon.
+### Running it
+
+```
+python3 tools/duet/duet_send.py --port /dev/cu.usbserial-XXXX --total 12 --duration 200
+```
+
+Then type `Title|Artist|Album`. `--total` is optional: without it the counter is hidden, because
+the tool cannot know how many tracks you will play and guessing yields a misleading "n of n".
+
+⚠ **Only one process may hold the serial port.** A second one interleaves bytes mid-frame and
+the display flickers between the audio screen and "Audio Off" — which looks like a protocol
+fault and is not. `pkill -f duet_send.py` first if unsure.
 
 ## The clock: the bridge owns it
 

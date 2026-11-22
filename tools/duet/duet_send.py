@@ -2,16 +2,17 @@
 """
 Drive a 2012-14 iMID's DUET line from a laptop through a USB-TTL serial adapter.
 
-No microcontroller needed. Modes, in the order to try them:
+No microcontroller needed.
 
-  --mode hdcc   the two keep-alive frames every 4.992 s and NOTHING else.
-                This is a byte-exact replica of what a Metra HDCC-01 sends, which is
-                known to bring a real iMID up. START HERE: if the iMID does not begin
-                ACKing within a few seconds, the problem is wiring, grounding or logic
-                level -- not the protocol. Nothing else is worth trying until this works.
-  --mode text   hdcc + the three now-playing text frames when you type a track.
-  --mode disc   text + the disc-indicator frame in each cycle.
-  --mode full   disc + the ~1 s CD status frame. Closest imitation of the stock radio.
+  --mode play   (default) drive now-playing: status every ~1 s, and the full track-change
+                sequence whenever you type a track. This is what puts text on the display.
+  --mode hdcc   the two keep-alive frames every 4.992 s and NOTHING else -- a byte-exact
+                replica of what a Metra HDCC-01 sends, which is known to bring a real iMID
+                up. Use it to prove wiring, grounding and logic level before anything else.
+
+  --family ipod (default) iPod/USB family: iPod icon, UTF-16 text (32 chars/field), track
+                count and progress bar. Works with the iMID's own USB port empty.
+  --family disc CD family: CD icon, Latin-1 only (64 chars/field). Fallback.
 
 Two independent switches, for the experiment that decides who owns the clock:
 
@@ -62,7 +63,7 @@ BAUD = 19200
 PARITY = 'E'        # DUET is 8E1 -- EVEN parity, not 8N1. 8N1 frames are rejected.
 HDCC_PERIOD = 4.992      # measured, and rock-steady in both HDCC captures
 HDCC_PAIR_GAP = 0.200    # the HDCC spaces its two keep-alives this far apart
-MODES = ("hdcc", "text", "disc", "full")
+MODES = ("play", "hdcc")
 
 
 class Link:
@@ -91,7 +92,15 @@ class Link:
         """Parse the iMID's wire; reply 0x06 to each well-formed frame unless --no-ack."""
         buf = bytearray(); in_frame = False; saw_dle = False
         while not self.stop.is_set():
-            b = self.ser.read(1)
+            try:
+                b = self.ser.read(1)
+            except Exception as e:
+                # Most often: another process has the port open. Two writers interleave
+                # bytes mid-frame, the iMID rejects the result, and the display flickers
+                # between the audio screen and "Audio Off".
+                self.log("\n  SERIAL ERROR: %s\n  Is another copy of this script still "
+                         "running?  pkill -f duet_send.py" % e)
+                self.stop.set(); return
             if not b:
                 continue
             b = b[0]
@@ -141,7 +150,7 @@ def cycle_frames(mode, send_time, state):
     if send_time:
         t = time.localtime()
         out.append(E.clock_tick((t.tm_hour % 12) or 12, t.tm_min, pm=t.tm_hour >= 12))
-    if mode in ("disc", "full"):
+    if state.get('family') == 'disc':
         out.append(E.source_mode(E.SRC_CD))                # disc indicator
     out.append((None, HDCC_PAIR_GAP))                      # the HDCC's 200 ms gap
     out.append(E.beacon()[4])                              # 71 60  keep-alive 2
@@ -155,7 +164,7 @@ def periodic(link, mode, send_time, state):
         # The idle beacon and the ~1 s status are MUTUALLY EXCLUSIVE: the beacon means
         # "nothing is playing", so sending both makes the iMID flip to the clock and back
         # once per beacon. Once a source is playing, the status frame IS the presence signal.
-        playing = mode in ("disc", "full") and state.get('playing')
+        playing = (mode == "play") and state.get('playing')
         if not playing and now - last_cycle >= HDCC_PERIOD:
             last_cycle = now
             for item in cycle_frames(mode, send_time, state):
@@ -165,14 +174,18 @@ def periodic(link, mode, send_time, state):
                     time.sleep(item[1])
                 else:
                     link.send(item); time.sleep(0.012)
-        if playing and now - last_status >= 1.0:
+        # Hold off while a track change is mid-flight. Otherwise this thread can emit a
+        # status carrying the OUTGOING track's elapsed time just as the new one is announced,
+        # and the progress bar flashes the old position before snapping back.
+        if playing and not state.get('changing') and now - last_status >= 1.0:
             last_status = now
             if state.get('family') == 'ipod':
                 dur = max(1, state.get('duration', 240))
+                total = state.get('total') or 0
                 link.send(E.ipod_status(state['elapsed'],
-                                        track=state['track'], total=state.get('total', 1),
+                                        track=state['track'], total=total or state['track'],
                                         percent=100 * state['elapsed'] // dur,
-                                        show_count=True))
+                                        show_count=bool(total)))
             else:
                 link.send(E.status(track=state['track'], elapsed=state['elapsed']))
             state['elapsed'] += 1
@@ -187,12 +200,22 @@ def send_track(link, mode, state, title, artist, album):
     of a track boundary carry byte 34 = 0x0f. Sending text without that is accepted and ACKed
     but silently not displayed -- verified live on the car.
     """
+    state['changing'] = True
+    state['elapsed'] = 0
+    try:
+        _send_track(link, mode, state, title, artist, album)
+    finally:
+        state['changing'] = False
+
+
+def _send_track(link, mode, state, title, artist, album):
     if state.get('family') == 'ipod':
         # The clears blank the display, so send them ONCE per real track change -- never on a
         # timer. Re-running this sequence periodically is what makes the text flicker.
         state['track'] = state.get('track', 0) % 99 + 1
-        state['total'] = max(state.get('total', 1), state['track'])
-        k = dict(track=state['track'], total=state['total'], show_count=True, percent=0)
+        total = state.get('total') or 0
+        k = dict(track=state['track'], total=total or state['track'],
+                 show_count=bool(total), percent=0)
         link.send(E.ipod_status(0, boundary=True, **k)); time.sleep(0.040)
         link.send(E.ipod_status(0, boundary=True, **k)); time.sleep(0.043)
         for fld in (E.IPOD_TITLE, E.IPOD_ALBUM, E.IPOD_ARTIST):
@@ -204,10 +227,6 @@ def send_track(link, mode, state, title, artist, album):
         link.send(E.ipod_nowplaying(E.IPOD_ARTIST, artist)); time.sleep(0.045)
         state['elapsed'] = 0
         state['playing'] = True
-        return
-    if mode == "text":
-        for p in E.track(title, artist, album):
-            link.send(p); time.sleep(0.045)
         return
     trk = state['track']
     link.send(E.status(trk, state['elapsed'], changing=True, boundary=True)); time.sleep(0.040)
@@ -229,11 +248,18 @@ def send_track(link, mode, state, title, artist, album):
 def main():
     ap = argparse.ArgumentParser(description="Send DUET frames to a 2012-14 iMID.")
     ap.add_argument("--port", help="serial device, e.g. /dev/tty.usbserial-1234")
-    ap.add_argument("--mode", default="hdcc", choices=MODES,
-                    help="how much of the head unit to imitate (default hdcc)")
+    ap.add_argument("--mode", default="play", choices=MODES,
+                    help="play: drive now-playing (default). hdcc: keep-alives only, the "
+                         "wiring validator -- a byte-exact replica of a Metra HDCC-01")
     ap.add_argument("--family", default="ipod", choices=("ipod", "disc"),
                     help="which now-playing family to speak (default ipod: UTF-16 text and an "
                          "iPod icon; disc gives a CD icon and Latin-1 only)")
+    ap.add_argument("--total", type=int, default=0, metavar="N",
+                    help="how many tracks are in the list, for the \"n of N\" counter. "
+                         "Omit it and the counter is hidden -- the tool cannot know how many "
+                         "tracks you will play, and guessing produces a misleading \"n of n\"")
+    ap.add_argument("--duration", type=int, default=240, metavar="SEC",
+                    help="assumed track length, used to drive the progress bar (default 240)")
     ap.add_argument("--time", action="store_true",
                     help="also send the time message each cycle (the stock radio does)")
     ap.add_argument("--no-ack", action="store_true",
@@ -269,7 +295,8 @@ def main():
         ser = serial.Serial(a.port, BAUD, bytesize=8, parity=PARITY, stopbits=1, timeout=0.1)
 
     link = Link(ser, do_ack=not a.no_ack)
-    state = {'track': 1, 'elapsed': 0, 'playing': False, 'family': a.family}
+    state = {'track': 0, 'elapsed': 0, 'playing': False, 'family': a.family,
+             'total': a.total, 'duration': a.duration}
     threading.Thread(target=link.ack_loop, daemon=True).start()
     threading.Thread(target=periodic, args=(link, a.mode, a.time, state), daemon=True).start()
 

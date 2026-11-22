@@ -176,9 +176,10 @@ def ipod_status(elapsed=0, track=None, total=None, percent=None,
       bytes 25-27  50 51 52 -- the field codes this source offers
       byte  30     bit 0x40 shows the "<n> of <m>" song count; with it clear the iMID shows
                    "Push SELECT for Song List" instead
-      byte  31     progress bar, **BCD percent 0-99** -- not a raw 0..255 value. Feeding it
+      byte  31     progress bar, **BCD percent, 1-99**. Two traps: it is BCD, so feeding it
                    plain binary makes the bar run to the end and jump backwards as the nibbles
-                   roll past 9, which is how the encoding was found.
+                   roll past 9; and **0x00 draws a FULL bar**, not an empty one, so a track
+                   starting at 0 looks finished. This builder clamps to 1.
 
     Defaults reproduce the captured template byte-for-byte, so the self-test vectors hold."""
     bcd = lambda v: ((v // 10) << 4) | (v % 10)
@@ -190,7 +191,10 @@ def ipod_status(elapsed=0, track=None, total=None, percent=None,
     if track    is not None: p[9:11]  = _bcd4(track)
     if total    is not None: p[12:14] = _bcd4(total)
     if percent  is not None:
-        v = max(0, min(99, int(percent)))
+        # Clamp to 1..99, never 0: byte 31 = 0x00 makes the iMID draw a FULL bar, evidently
+        # reading it as "no position known" rather than "at the start". Verified on the car --
+        # 1, 10, 50, 90 and 99 all render correctly, 0 renders full.
+        v = max(1, min(99, int(percent)))
         p[31] = ((v // 10) << 4) | (v % 10)          # BCD, see the note above
     if show_count is not None:
         p[30] = (p[30] | 0x40) if show_count else (p[30] & ~0x40)
