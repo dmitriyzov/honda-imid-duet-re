@@ -685,6 +685,37 @@ hypotheses it floated:
   it is a plausible render list rather than decoration. What remains true is that it does not
   select the *renderer* — the source byte and frame length do that.
 
+### The source map — byte 2 of `op 0x30`, swept on the car 2026-11-22
+
+Driving the status frame with byte 2 stepped through `0x00`–`0x0F` and watching the iMID:
+
+| byte | source shown | our `op 0x50` text renders? |
+|---|---|---|
+| `0x01` | FM (tuner) | n/a — tuner uses `op 0x51` |
+| `0x02` | XM1 | untested |
+| **`0x03`** | **Disc** | ✅ **yes — title, album, artist** |
+| **`0x04`** | **iPod** | ❌ icon correct, **no text** |
+| `0x05` | AUX "Extension" | ❌ |
+| `0x06` | AUX "Extension" | ❌ |
+| `0x07` | AUX "Auxiliary Input" | ❌ |
+| `0x08` | AUX "Extension" | ❌ |
+| `0x0b` | "in call" | ❌ |
+
+The sweep also showed BT "Pairing", a TV-like mode and Pandora at values not yet pinned down
+individually.
+
+**Only Disc renders our text.** That is the same pattern as the tuner: each source family has
+its own text frame — disc uses `op 0x50` sub-type `0x03`, the tuner `op 0x51` — so **iPod
+almost certainly has a third text opcode we have never captured.**
+
+#### Getting the iPod icon instead of the CD icon
+
+Worth doing if the CD icon bothers you: iPod is the natural fit for CarPlay audio, and `0x04`
+already produces the right icon. What is missing is only its text frame. **One capture of the
+stock head unit playing a USB stick or an iPod** — same rig as every other capture here — would
+reveal it, exactly as `great-duet-capture.csv` revealed the disc frames. Until then, Disc is the
+only source that displays text.
+
 ### What this means for masquerading as CD — **the recipe is unchanged, and now confirmed**
 
 The practical conclusion survives intact, and is now proven rather than hedged: **to look like a

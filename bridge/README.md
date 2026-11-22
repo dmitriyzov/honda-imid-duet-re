@@ -108,6 +108,18 @@ ran its menus. So:
 - **Group timing is loose.** The stock HU packs its beacon into ~40 ms, the HDCC spaces two
   frames 200 ms apart. Don't bother replicating the stock timing precisely.
 
+## Source selection — Disc works, iPod would be nicer
+
+Byte 2 of the status frame picks the source, and it was swept on the car: `0x03` Disc,
+**`0x04` iPod**, `0x01` FM, `0x05`–`0x08` various AUX modes, `0x0b` in-call.
+
+**Only `0x03` (Disc) renders our now-playing text.** `0x04` gives the iPod icon — which suits
+CarPlay far better — but shows no text, because each source family has its own text frame
+(disc `op 0x50`, tuner `op 0x51`, iPod something uncaptured).
+
+To get the iPod icon, capture the stock head unit playing a USB stick or iPod once, and decode
+its text frames. Until then the CD icon is the price of working text.
+
 ## The clock: the bridge owns it
 
 **Send the time message and the iMID follows it** — verified by pushing a deliberately wrong
@@ -264,6 +276,18 @@ ran its menus. So:
   missing ACK as the reason something does not work.
 - **Group timing is loose.** The stock HU packs its beacon into ~40 ms, the HDCC spaces two
   frames 200 ms apart. Don't bother replicating the stock timing precisely.
+
+## Source selection — Disc works, iPod would be nicer
+
+Byte 2 of the status frame picks the source, and it was swept on the car: `0x03` Disc,
+**`0x04` iPod**, `0x01` FM, `0x05`–`0x08` various AUX modes, `0x0b` in-call.
+
+**Only `0x03` (Disc) renders our now-playing text.** `0x04` gives the iPod icon — which suits
+CarPlay far better — but shows no text, because each source family has its own text frame
+(disc `op 0x50`, tuner `op 0x51`, iPod something uncaptured).
+
+To get the iPod icon, capture the stock head unit playing a USB stick or iPod once, and decode
+its text frames. Until then the CD icon is the price of working text.
 
 ## The clock: the bridge owns it
 
