@@ -164,7 +164,17 @@ the property that matters here, and it makes the wiring simpler than the alterna
   (CP210x and CH340 boards usually need a vendor driver, and a plain CP2102 has `TXD`/`RXD`
   fixed at 3.3 V with no level jumper at all — its "3.3V"/"5V" pins are power rails.)
 
-**Set the jumper before plugging anything into the car**, then confirm with a multimeter that
+⚠ **The board ships with a second jumper across `RX` and `TX` — a loopback.** Remove it before
+connecting anything to the car. Left on it shorts the adapter's TX output to the iMID's TX
+output (two drivers on one net, which can damage either side), and it makes the adapter receive
+its own frames — which prints `iMID ->` lines that look exactly like success.
+
+**Use it once first, though.** With the loopback jumper on and **USB only** — nothing wired to
+the car — run `--mode hdcc`. Your own keep-alives should come back as `iMID ->` lines every
+~5 s. That exercises the driver, the port, pyserial, the DLE framing and the checksums in one
+go, so that afterwards any failure in the car is wiring or logic level rather than software.
+
+**Set the level jumper before plugging anything into the car**, then confirm with a multimeter that
 the adapter's `TXD` idles at the voltage you selected. Leave the adapter's `VCC` pin
 unconnected — only `TXD`, `RXD` and `GND` are used.
 
