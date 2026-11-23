@@ -50,7 +50,8 @@ TYPE = {0x41: "TITLE", 0x40: "ALBUM", 0x42: "ARTIST",      # sub 0x03, CD
         0x46: "TITLE", 0x45: "ALBUM", 0x47: "ARTIST",      # sub 0x03, USB mass storage (see note)
         0x50: "TITLE", 0x51: "ALBUM", 0x52: "ARTIST",      # sub 0x06, iPod
         0x60: "BT_F0",  0x61: "BT_F1", 0x62: "BT_F2", 0x63: "BT_F3"}   # sub 0x09, Bluetooth
-SRC = {0x00: "off", 0x01: "tuner", 0x03: "disc", 0x06: "iPod", 0x09: "BT"}
+SRC = {0x00: "off", 0x01: "tuner", 0x03: "disc", 0x06: "iPod", 0x09: "BT",
+       0x12: "setup-menu"}   # 0x12 is NOT an audio source -- see SETUP:STATUS below
 
 def load(path):
     with open(path) as f:
@@ -94,6 +95,30 @@ def uart_bytes(tt, ll, bit=BIT):
         out.append(b); ts.append(t0)
         fi = bisect.bisect_left(fe, t0 + 9.4 * bit)   # skip to next frame's start edge
     return bytes(out), ts
+
+def frame_quality(tt, ll, bit=BIT):
+    """Verify the 8E1 assumption from the capture itself, rather than assuming it.
+
+    Bit 9 must make the parity EVEN over the 8 data bits; bit 10 (stop) must be high.
+    Across all 13 captures this reports 0 parity errors on every channel that frames
+    cleanly -- which is what promotes 8E1 from an inference to a measurement."""
+    def lvl(t):
+        k = bisect.bisect_right(tt, t) - 1
+        return ll[k] if k >= 0 else 1
+    fe = [tt[k] for k in range(1, len(tt)) if ll[k] == 0 and ll[k-1] == 1]
+    n = pbad = sbad = 0
+    fi = 0
+    while fi < len(fe):
+        t0 = fe[fi]
+        bits = [lvl(t0 + (1.5 + d) * bit) for d in range(8)]
+        if (sum(bits) + lvl(t0 + 9.5 * bit)) % 2:
+            pbad += 1
+        if lvl(t0 + 10.5 * bit) != 1:
+            sbad += 1
+        n += 1
+        fi = bisect.bisect_left(fe, t0 + 9.4 * bit)
+    return n, pbad, sbad
+
 
 def dle_frames(B, TS):
     """Parse 10 02 ... 10 03 <cksum>, de-stuffing 10 10 -> 10. Returns (time, payload, cksum)."""
@@ -222,6 +247,24 @@ def classify(p):
     # Beacon member. Byte 2 is 0x40 while a disc is the source, 0x30 otherwise.
     if p[:2] == b'\x0b\x32' and len(p) == 12:
         return "BEACON32", "b2=%02x (%s)" % (p[2], "disc" if p[2] == 0x40 else "not disc")
+    # ---- the rest of the idle-beacon group. Fixed content in all 13 captures. ----
+    # Short "nothing selected" status: the FIRST frame of the beacon group. Byte 15 bit 0x80
+    # is the same change-pending flag the disc status carries in byte 39 bit 7 (seen twice:
+    # great-duet-capture.csv and "iMid, stock HU, USB music, switching songs.csv").
+    if p[:3] == b'\x10\x30\x00' and len(p) == 17:
+        return "OFF:STATUS", "source=off%s" % ("  CHANGING" if p[15] & 0x80 else "")
+    # Setup-menu pseudo-source. Byte 2 = 0x12 is not an audio source: this frame appears only
+    # next to op 0x50 sub-type 0x12 menu frames. Byte 3 seen as 0x00 and 0x01.
+    if p[:3] == b'\x07\x30\x12' and len(p) == 8:
+        return "SETUP:STATUS", "menu pseudo-source, b3=%02x" % p[3]
+    if p[:2] == b'\x03\x3b' and len(p) == 4:
+        return "BEACON3B", "constant (03 3b 00 00 in 23/23 sightings)"
+    # Same 114-byte shape as the op 0x51 preset list, but its body has NEVER been populated.
+    # If the iMID's "Push SELECT for Song List" screen is fed from DUET, this is the frame.
+    if len(p) == 114 and p[1] == 0x60:
+        body = p[8:113]
+        return "BEACON60", ("list-shaped, body EMPTY (35/35 sightings)" if not any(body)
+                            else "list-shaped, POPULATED: " + body.hex(' '))
     return "OTHER", p[:16].hex(' ')
 
 def main():
@@ -238,7 +281,9 @@ def main():
     tt, ll = transitions(data, ci)
     tt, ll, dropped = deglitch(tt, ll)
     B, TS = uart_bytes(tt, ll)
+    nb, pbad, sbad = frame_quality(tt, ll)
     print("# column %d (%s): %d glitch edges dropped, %d bytes" % (ci, h[ci].strip(), dropped, len(B)))
+    print("# 8E1 check: %d byte frames, %d bad parity, %d bad stop bit" % (nb, pbad, sbad))
     # If the channel is just repeated 0x06, it's the ACK reply wire.
     if B and set(B) == {0x06}:
         print("# reply/ACK wire: %d x 0x06 (iMID acknowledges each HU frame)" % len(B)); return

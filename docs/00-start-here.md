@@ -21,6 +21,10 @@ An index by what you're trying to do, not by what we happened to look at.
 6. [../tools/duet/duet_send.py](../tools/duet/duet_send.py) — actually drives the iMID, from a
    laptop through a USB-TTL adapter. **No microcontroller needed to test**; this is the tool
    that answers the remaining open questions.
+7. [../tools/duet/duet_sweep.py](../tools/duet/duet_sweep.py) — re-audits a whole folder of
+   captures on every channel: checksums, the length rule, the 8E1 parity/stop bits, and
+   anything the classifier cannot name. Run it after any decoder change; a clean run is the
+   evidence behind the frame tables. Currently **1,122/1,123 frames, 0 unclassified**.
 
 ## "I want to wire up a capture"
 
@@ -53,6 +57,10 @@ firmware section in [01-duet-imid-bridge.md](01-duet-imid-bridge.md).
   `A24`→`B14` jumper was not delivering it. Measuring `B14` with that jumper settles it.
 - **Why the iMID's clock menu cannot be unlocked** from DUET, when the Metra HDCC manages it.
   Harmless in practice: the bridge sets the clock itself.
+- **What populates "Push SELECT for Song List".** New lead, 2026-11-23: `op 0x60` is a 114-byte
+  frame — the exact length of the `op 0x51` preset list, which is six 17-byte ASCII records —
+  and the stock HU sends it in every beacon group with the body **empty, in all 35 sightings**.
+  Filling those six records is the obvious experiment and has not been tried.
 **Decided, not open:** the metadata source. CarPlay will be made to report as **CD (or USB)**
 upstream, so the bridge reads the external-display path that already carries track text — not
 anything CarPlay-specific. **The CD icon is no longer the cost**: the iPod/USB family is

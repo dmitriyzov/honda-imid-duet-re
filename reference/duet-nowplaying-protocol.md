@@ -32,8 +32,14 @@ Source captures (not in this repo — in the parent `CR-V Radio/` directory):
 - `Saleae Logic captures/connecting HDCC.csv` — HDCC plugged in with the car off, then key and
   ACC in stages. 8 frames. Shows **DUET wakes at ACC, not key-on**, and that the HDCC's
   power-on blink is not a DUET transaction.
-- `Saleae Logic captures/iMid, no HU, no HDCC, setting clock.csv` — **no DUET content**, and
-  that is the finding: with no peer the iMID never brings up its transmitter. Don't re-decode.
+- `Saleae Logic captures/iMid, no HU, no HDCC, setting clock.csv` — **no DUET content, and it
+  proves nothing.** *Corrected 2026-11-23.* This was previously read as "with no peer the iMID
+  never brings up its transmitter". It does not show that. Seven of its eight channels are
+  dead flat; the one active channel carries **46,062 edges in 67 s with pulse widths of
+  0.0–5 µs** — sub-microsecond hash, not UART, and not an idle line either (an idle DUET line
+  is flat high and would show *zero* edges). So the probe was floating or on the wrong pin, and
+  the capture says nothing either way about what a lone iMID transmits. Don't re-decode, and
+  don't cite it.
 - `digital-1.csv` — **no DUET content.** 1.5 M rows, but both DUET probes recorded only noise
   (≈350 k sub-microsecond spikes, zero framed bytes at any glitch threshold). `CAN_H` in it
   *is* real 125 kbit/s B_CAN. Don't spend time re-decoding its DUET columns.
@@ -116,15 +122,15 @@ DLE STX                        DLE ETX
 | op | len | direction | what |
 |---|---|---|---|
 | `0x30` | 42 | HU → iMID | media status, ~1 s while playing |
-| `0x30` | 17 | HU → iMID | idle beacon, first frame of the ~5.15 s group |
-| `0x30` | 8 | HU → iMID | seen once entering the clock menu |
+| `0x30` | 17 | HU → iMID | idle beacon, first frame of the group — **source `0x00`, nothing selected**. Byte 15 bit `0x80` is the change-pending flag |
+| `0x30` | 8 | HU → iMID | **setup-menu pseudo-source** — byte 2 = `0x12`, byte 3 = `0x00` or `0x01` |
 | `0x32` | 12 | HU → iMID | source/state, in the beacon group |
 | `0x3a` | 6 | HU → iMID | **clock tick** — the whole time (hour, minute, AM/PM) |
-| `0x3b` | 4 | HU → iMID | in the beacon group; always `03 3b 00 00` |
+| `0x3b` | 4 | HU → iMID | in the beacon group; `03 3b 00 00` in **23/23** sightings, no variable field |
 | `0x50` | 71 | HU → iMID | **now-playing text** (sub-type `03` at byte 2) |
 | `0x50` | 12 | HU → iMID | **clock set** (sub-type `12` at byte 2) |
 | `0x50` | 21 | HU → iMID | seen once entering the clock menu (sub-type `12`) |
-| `0x60` | 114 | HU → iMID | in the beacon group; all-zero body |
+| `0x60` | 114 | HU → iMID | in the beacon group; **the same 114-byte list shape as the `op 0x51` preset list**, body empty in **35/35** sightings — the one lead for the "Song List" screen |
 | `0xd4` | 14 | **iMID → HU** | **power-up poll** (see the handshake below) |
 | `0xd7` | 9 | **iMID → HU** | report, once after the clock menu closed |
 
@@ -222,6 +228,94 @@ times and worked anyway. See the HDCC section. `bridge/esp32-duet-tx/esp32-duet-
 The other iMID frame, op `0xd7` (`08 d7 00 00 05 00 00 00 00`), was sent once at t=33.5, about
 3.9 s after the clock-adjust session ended. Reads as a menu-exit or user-action report.
 **Inferred**, one sample.
+
+---
+
+# Full re-audit of every capture — 2026-11-23
+
+Once the physical layer was finally right (8E1) there was a fair question: had any of the
+captures been *mis-decoded* all along? So all **13** CSVs were re-decoded on **every channel**,
+not just the busiest one, and every frame was checked against the classifier.
+
+**Result: nothing was wrong, and nothing is left unnamed.** 1,123 frames, **1,122 checksum-OK
+(99.9%)**, **zero unclassified**, zero violations of the `payload length == len + 1` rule. The
+decode that was in this document before the 8E1 discovery was already correct, because the
+decoder samples the 8 data bits and then hunts the next falling edge — it never cared about the
+parity bit. The 8E1 error was purely a *transmit* bug.
+
+Reproduce it with `tools/duet/duet_sweep.py`, which is in the repo for exactly this purpose:
+
+```
+python3 tools/duet/duet_sweep.py ~/Documents/CR-V\ Radio \
+                                 ~/Documents/CR-V\ Radio/Saleae\ Logic\ captures
+```
+
+Four things did come out of it.
+
+### 1. 8E1 is now measured, not inferred
+
+The decoder gained `frame_quality()`, which checks bit 9 for even parity and bit 10 for a high
+stop bit, and `duet_decode.py` prints the result on every run. Over every channel that frames at
+all: **43,310 byte frames, 418 parity errors (1.0%), 35 bad stop bits.**
+
+That 1% is not a protocol doubt — it is two specific channels. `connecting HDCC.csv` ch0 (152 of
+205) and `iMid, HDCC - changing clock.csv` ch0 (261 of 8,615) are the glitch-ridden iMID-side
+probes, where noise spikes manufacture false byte starts *between* real frames; every frame
+those two channels produced still checksums (415/415 and 1/1). **Drop those two and the
+remaining eleven channels give 34,490 byte frames, 5 parity errors and 7 bad stop bits** — and
+a byte frame that fails parity on a clean channel is almost always one of those inter-frame
+false starts too.
+
+Before this, 8E1 rested on an inference from a transmitter that didn't work. Now the captures
+assert it directly.
+
+### 2. The beacon group is fully named — five frames, no payload left to find
+
+What the group actually is, in order, at ~5 s intervals:
+
+| | frame | carries |
+|---|---|---|
+| 1 | `op 0x30` len 17, source `0x00` | nothing selected; byte 15 bit `0x80` = change pending |
+| 2 | `op 0x3a` len 6 | the time (stock HU only — the HDCC never sends it) |
+| 3 | `op 0x32` len 12 | byte 2 = `0x40` iff a disc is the source |
+| 4 | `op 0x3b` len 4 | `03 3b 00 00`, constant in 23/23 |
+| 5 | `op 0x60` len 114 | list-shaped, body empty in 35/35 |
+
+The group fires on a timer when idle *and* on every source change, which is why
+`iMid, cd, fm, clock.csv` shows it at 11.9 / 17.0 / 18.9 s during a CD and then not again for
+31 s. Under the HDCC the period is **exactly 4.992 s**; under the stock HU it drifts (5.20,
+4.38 s). Nothing in frames 4 and 5 ever changes, so a bridge can emit them as byte-exact
+constants, which `tools/duet/duet_send.py --mode hdcc` already does.
+
+### 3. `op 0x60` is the "Song List" lead
+
+It is **114 bytes — exactly the length of the `op 0x51` preset list**, which is six 17-byte
+records of `01` + 16 NUL-padded ASCII. `op 0x60`'s body is all zeros in every one of 35
+sightings, across a CD, a tuner, a thumb drive, an iPhone and the HDCC.
+
+That matters because the iMID has a screen that says **"Push SELECT for Song List"**, and we
+have never found what populates it. A 114-byte list-shaped frame that the stock HU sends
+religiously and never fills is the obvious candidate: the stock HU has no song list to offer
+(CD-TEXT, an "Unsupported" drive), so it sends the envelope empty. **Untested** — the way to
+test it is to fill the six records with ASCII and see whether the list screen populates.
+
+### 4. Source byte `0x12` is the setup menu, not an audio source
+
+`07 30 12 <00|01> 00 00 00 00` appears twice, in two different captures, and both times it sits
+immediately beside `op 0x50` sub-type `0x12` menu frames — once with `op 0xdf` "(blank)" next to
+it. So byte 2 of `op 0x30` has a value that is not a source at all: it is "the user is in the
+setup menu". Worth knowing before reading `0x12` as a media type.
+
+### What stayed exactly as documented
+
+- Every text family, field-type number and encoding marker, including Bluetooth's four fields
+  and its unexplained marker `0x09` on field `0x60`.
+- USB (`46 45 47`) has still **never** been seen carrying text: all six sightings are marker
+  `0x00`, i.e. an explicit clear.
+- The iMID's own direction: `op 0xd4` poll and one `op 0xd7`, nothing else, ever. Its state byte
+  takes `0x03` → `0x00` → `0x05`, confirming the order this document already recorded.
+- `digital-1.csv` DUET columns remain undecodable: 1.5 M rows over 137 s is ≈11 kS/s, below what
+  19,200 baud needs, and the minimum post-deglitch edge gap is 13 µs against a 52 µs bit.
 
 ---
 
@@ -626,12 +720,13 @@ sources use entirely different, non-overlapping frame sets:
 
 | byte 2 | source | status len | manifest | text types | encoding |
 |---|---|---|---|---|---|
-| `0x00` | off / none | 16 | — | — | — |
+| `0x00` | off / none | 17 | — | — | — |
 | `0x01` | tuner (AM/FM) | 35 | — | presets via `op 0x51` | Latin-1 |
 | `0x03` | **CD** | 42 | `41 40 42` | `41`/`40`/`42` | Latin-1 (`04`) |
 | `0x03` | **USB mass storage** | 42 | `46 45 47` | `46`/`45`/`47` | never seen populated |
 | `0x06` | **iPod** | 32 | `50 51 52` | `50`/`51`/`52` | **UTF-16BE** (`02`) |
 | `0x09` | **Bluetooth** | 44 | at 37–39 | `60`/`61`/`62`/`63` | Latin-1 (`04`), also `09` |
+| `0x12` | **setup menu** — not an audio source | 8 | — | — | — |
 
 Note `0x03` is **not** "disc" — it covers a CD *and* a USB mass-storage volume, told apart by the
 manifest and by the `op 0x32` beacon (`0x40` only for a real disc). On the head unit all of
