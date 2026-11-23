@@ -44,6 +44,9 @@ Source captures (not in this repo — in the parent `CR-V Radio/` directory):
   (≈350 k sub-microsecond spikes, zero framed bytes at any glitch threshold). `CAN_H` in it
   *is* real 125 kbit/s B_CAN. Don't spend time re-decoding its DUET columns.
 
+**`digital.csv` and `Good-duet-capture.csv` are the same file** — byte-identical, same MD5
+(`f54795b2…`). 13 CSVs on disk, **12 distinct captures**.
+
 **Provenance.** `digital.csv`, `Good-duet-capture.csv` and `digital-1.csv` are early **SL2**
 attempts and are the noisy/empty ones; everything since was taken with **SL1** and decodes
 100% clean. Prefer SL1, and treat any capture that does not decode cleanly as suspect before
@@ -305,6 +308,45 @@ test it is to fill the six records with ASCII and see whether the list screen po
 immediately beside `op 0x50` sub-type `0x12` menu frames — once with `op 0xdf` "(blank)" next to
 it. So byte 2 of `op 0x30` has a value that is not a source at all: it is "the user is in the
 setup menu". Worth knowing before reading `0x12` as a media type.
+
+### 5. There is no other handshake, and no presence/ID advertisement — **searched for, not found**
+
+This was asked directly: is there a second handshake, or a "radio is here" announcement, that we
+simply never decoded? Four places it could hide were checked, and it is in none of them.
+
+**Bytes outside any frame.** Everything not inside a `10 02 … 10 03` frame and not a bare `0x06`
+ACK: **8 runs, 479 bytes, of which 377 are `0xff`**. Every long run is on one of the two
+glitch-ridden iMID-side probes and reads like a line idling high through noise
+(`ff ff ff ff ff 01 01 ff ff …`). Nothing resembles a message. There is no out-of-band
+signalling on this link.
+
+**The one frame in 1,123 that fails its checksum.** It is not a message type:
+
+```
+0d d4 07 00 b3 fe 06 10 02 0d d4 07 00 04 30 c3 10 05 00 00 00 00 00
+            ^^^^^^^^ corrupted      ^^ a complete, valid iMID poll
+```
+
+A poll was hit by noise, and the decoder resynchronised *inside* it and swallowed the start of
+the next one — you can see the `10 02` sitting in the middle. One glitched poll, not a discovery.
+
+**The two channels quiet enough to be skipped.** `DUET_RX` in `digital.csv` /
+`Good-duet-capture.csv` has only 36 edges, below the sweep's threshold. Decoded by hand: **nine
+bare `0x06` ACKs**, nothing else. (Also: those two files are **byte-identical duplicates** — same
+MD5 — so the inventory is 13 files but **12 distinct captures**.)
+
+**Slow or static lines.** In that same capture `DUET_CONT` and the GA-Net probe show **zero
+edges across 3.1 s**, both flat high. No slow presence strobe, no pulsed enable.
+
+So the answer is no, and the beacon group *is* the "I'm here":
+
+> The Metra HDCC-01 — a third-party box with no Honda identity — gets the iMID fully working by
+> sending those five frames and nothing else. It never identifies itself, never exchanges
+> capabilities, and never even answers the iMID's poll. **The presence signal is the traffic.**
+
+The whole link is **11 opcodes**: `0x30`, `0x32`, `0x3a`, `0x3b`, `0x50`, `0x51`, `0x60`, `0xdf`
+from the head unit, `0xd4` and `0xd7` from the iMID, and a bare `0x06` either way. After an audit
+of every byte of every channel of every capture, there is no twelfth.
 
 ### What stayed exactly as documented
 
