@@ -239,13 +239,17 @@ The other iMID frame, op `0xd7` (`08 d7 00 00 05 00 00 00 00`), was sent once at
 Everything in this document was already correct. A whole bench day was still lost to one wire:
 **the adapter's ground was not connected to anything at all.**
 
-Note what this is *not*. **Either ground works** — bare chassis or `SH_DUET` (`B15`); both were
-tested on the car and both render, and `B15` reads continuous to chassis. The fault was simply
-**no ground**, which is easy to leave that way while re-pinning other wires, and impossible to
-guess from the symptoms.
+**The rule, after three revisions of it in one day:** ground to **bare chassis**.
 
-*(An earlier revision of this section claimed `B15` was grounded only at the head-unit end and
-told you to use chassis instead. That was wrong — corrected the same day by testing both.)*
+`SH_DUET` (`B15`) *also* works — but **only while the radio is plugged in, because the radio is
+what grounds it.** Pull the radio and `B15` is a floating wire. That is what makes it a trap
+rather than a simple mistake: it works, you change something unrelated, and it stops, while the
+display stays lit the whole time because `DUET_CONT` is a separate pin.
+
+*(This section went back and forth. First it said chassis only, on the strength of one continuity
+check that didn't beep. Then "either works", after both were tested — with the radio in. The
+settled version is above: either works with the radio in, only chassis works without it. For the
+permanent install there is no DUET head unit at all, so chassis is the only option.)*
 
 **What a missing ground looks like.** Not one of these looks like a ground fault:
 
@@ -276,8 +280,18 @@ line of reasoning. Those were read off an ack counter that was counting noise. `
 now prints **acks per frame** and warns when the ratio is not ~1.0, so that particular false
 positive cannot recur.
 
-**Confirmed working again, 2026-11-25**, with the radio present but mute: adapter TX → `B5`
-`DUET_TX`, adapter GND → bare chassis **or** `B15` `SH_DUET` (both verified), adapter RX **off
+**Confirmed working with the radio COMPLETELY REMOVED, 2026-11-25** — which is the result that
+unblocks the permanent install. `DUET_CONT` jumpered straight to the radio harness's ACC pin,
+adapter TX → `B5` `DUET_TX`, adapter GND → **bare chassis**, `B15` connected to nothing at all,
+adapter RX off the car. Title, album and artist render.
+
+**This retires the "rendering needs the radio's Connector A" question entirely.** Every result
+that pointed at the radio was a grounding artifact: the adapter was grounded to `B15`, the radio
+was grounding `B15`, so "radio present" and "ground present" were the same variable. The radio
+was never contributing anything over a bus — it was contributing a ground.
+
+Also confirmed earlier the same day with the radio present but mute: adapter TX → `B5`
+`DUET_TX`, adapter GND → bare chassis, adapter RX **off
 the car entirely**, `B4` empty, `B14`
 `DUET_CONT` and `B15` `SH_DUET` in the radio, key in ACC. Title, artist and album render.
 **Reception is not required** — the HDCC never listens either, so judge by the display, never by

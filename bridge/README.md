@@ -43,7 +43,7 @@ label alone inverts this and nothing works.
 |---|---|---|
 | TX (GPIO17) | **`DUET_TX`** — iMID A29 / radio B5 | the head unit's output; drive this. **Level-shift 3.3 V → 5 V** — the line measured 5.1 V idle, so this is required, not conditional |
 | RX (GPIO16) | **`DUET_RX`** — iMID A13 / radio B4 | the iMID's output; listen here |
-| GND | bare chassis **or** `SH_DUET` B15 — both work | **mandatory**; omitting it is the #1 failure |
+| GND | **bare chassis** | **mandatory.** `SH_DUET` B15 works *only while the radio is plugged in* — the radio is what grounds it. With no radio it floats. |
 | — | `DUET_CONT` A30 / B14 | **must be ENERGISED**, but **never to a GPIO** — static ~12 V. See below |
 
 **`DUET_CONT` is not optional.** Without it the iMID never transmits and ignores everything
@@ -93,7 +93,7 @@ exactly this. See the source section of the protocol reference for the evidence.
 ## The test session, in order
 
 1. **Set the adapter's jumper to 5 V** — `DUET_TX` measured 5.1 V idle. No divider needed.
-2. Wire TX → `A29`, RX → `A13`, GND → chassis or `SH_DUET`. **Leave `DUET_CONT` (A30) alone** — it
+2. Wire TX → `A29`, RX → `A13`, GND → **bare chassis**. **Leave `DUET_CONT` (A30) alone** — it
    must stay energised or the iMID will not say a word — and make sure nothing else is driving
    `A13` at the same time as the adapter.
 3. `--mode hdcc` (run it with plain `python3`, **not** `python3 -I` — isolated mode hides the
@@ -260,15 +260,16 @@ sequence, and the status frame must be present. See the protocol reference.
 
 What remains:
 
-- **Rendering needs more than DUET, but much less than a whole radio.** The minimal working
-  set is **Connector A (24P) power + `B14` `DUET_CONT` + `B15` `SH_DUET`** — connectors C, D
-  and E stay unplugged, and so does every other pin of B. That **rules out GA-Net and B_CAN**:
-  with only Connector A attached the radio cannot talk on any bus, so it is contributing
-  **power**, and the only thing a powered radio then does is drive `DUET_CONT`.
-  **Likely answer:** `DUET_CONT` alone is the requirement and the earlier `A24`→`B14` jumper
-  simply was not delivering it — its voltage at `B14` was never measured.
-  **Test:** remove the radio, fit the jumper, measure `B14`. ~0 V means the jumper was faulty
-  and this question collapses into "energise `DUET_CONT`", which is already the plan.
+- ~~Rendering needs more than DUET~~ — **SOLVED 2026-11-25, and the answer is no.** The iMID
+  renders with the radio **completely removed**. The requirement is only:
+  **`DUET_CONT` energised from ACC**, **`DUET_TX` driven**, and **ground on BARE CHASSIS**.
+  Every "the radio's Connector A must be present" result was a **grounding artifact**:
+  the adapter had been grounded to `B15` `SH_DUET`, which the *radio* grounds. Plug the radio
+  in and `B15` is a ground; pull the radio out and it is a floating wire, so the adapter loses
+  its reference and nothing arrives — while the display stays lit, because `DUET_CONT` is a
+  separate pin. The old conclusion tracked the radio because the radio was supplying the
+  ground, not because it was supplying anything over a bus.
+  **Consequence for the install: ground the bridge to chassis. Never to `B15`.**
 - **The iMID's clock menu cannot be unlocked** from DUET. Unexplained; the HDCC manages it
   somehow. Harmless — the bridge sets the clock instead.
 - **No numeric elapsed time** appears in iPod mode. The progress bar may simply replace it;

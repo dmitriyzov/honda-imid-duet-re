@@ -50,11 +50,16 @@ firmware section in [01-duet-imid-bridge.md](01-duet-imid-bridge.md).
 
 - An explicit "HU present" **bit** (vs. the heartbeat's mere presence) — needs a
   HU-unplugged capture to diff.
-- **Why rendering needs the radio's Connector A.** Minimal working set: Connector A (24P)
-  power + `B14` `DUET_CONT` + `B15` `SH_DUET`. Connectors C, D, E and the rest of B stay
-  unplugged — so **GA-Net and B_CAN are both ruled out**. Since a radio with only power cannot
-  talk on any bus, the likely answer is that `DUET_CONT` alone matters and the earlier
-  `A24`→`B14` jumper was not delivering it. Measuring `B14` with that jumper settles it.
+- ~~Rendering needs more than DUET~~ — **SOLVED 2026-11-25, and the answer is no.** The iMID
+  renders with the radio **completely removed**. The requirement is only:
+  **`DUET_CONT` energised from ACC**, **`DUET_TX` driven**, and **ground on BARE CHASSIS**.
+  Every "the radio's Connector A must be present" result was a **grounding artifact**:
+  the adapter had been grounded to `B15` `SH_DUET`, which the *radio* grounds. Plug the radio
+  in and `B15` is a ground; pull the radio out and it is a floating wire, so the adapter loses
+  its reference and nothing arrives — while the display stays lit, because `DUET_CONT` is a
+  separate pin. The old conclusion tracked the radio because the radio was supplying the
+  ground, not because it was supplying anything over a bus.
+  **Consequence for the install: ground the bridge to chassis. Never to `B15`.**
 - **Why the iMID's clock menu cannot be unlocked** from DUET, when the Metra HDCC manages it.
   Harmless in practice: the bridge sets the clock itself.
 - ~~What populates "Push SELECT for Song List"~~ — **closed as a non-goal, 2026-11-25.** The

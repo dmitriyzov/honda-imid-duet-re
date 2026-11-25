@@ -50,13 +50,17 @@ alone inverts this and nothing works.
 
   adapter TX  -> DUET_TX  (iMID A29 / radio B5)   the head unit transmits here
   adapter RX  <- DUET_RX  (iMID A13 / radio B4)   the iMID transmits here
-  adapter GND -> bare chassis OR SH_DUET (B15)    (MANDATORY -- see below)
+  adapter GND -> BARE CHASSIS                     (MANDATORY -- see below)
 
-GROUND IS THE #1 FAILURE, and the failure mode is GROUND ABSENT, not the wrong ground. Either
-bare chassis metal or SH_DUET (B15) works -- both were tested on the car 2026-11-25 and both
-render. B15 is tied to chassis ground. What kills it is leaving the adapter's GND off entirely,
-which is easy to do while re-pinning other wires, because nothing about the symptoms points at
-ground. Symptoms of NO ground, none of which look like a ground fault:
+GROUND IS THE #1 FAILURE, and it cost a full bench day twice. Use BARE CHASSIS.
+
+SH_DUET (B15) also works -- but ONLY while the radio is plugged in, because the RADIO is what
+grounds it. Pull the radio and B15 becomes a floating wire, the adapter loses the reference it
+shares with the iMID, and everything stops -- while the display stays lit, because DUET_CONT is
+a separate pin. That is a trap: it works, you change something unrelated, and it stops.
+For the permanent install there is no DUET head unit at all, so chassis is the only option.
+
+Symptoms of a bad or absent ground, none of which look like a ground fault:
   * the TX line does not move when you transmit (see the meter test below)
   * DUET_RX floats to ~8 V -- ABOVE the FT232RL's 5.5 V input limit, so you are also
     damaging the adapter while you debug
