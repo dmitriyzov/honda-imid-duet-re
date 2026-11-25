@@ -171,6 +171,26 @@ class DryRun:
     def read(self, n): time.sleep(0.05); return b''
 
 
+PROMPT_HELP = """
+At the duet> prompt:
+  title|album|artist   send a track. Fields are in the order the iMID DRAWS them:
+                       title on top, album in the middle, artist at the bottom.
+  title|album          artist left blank
+  title                album and artist left blank
+  <Enter>              resend the last track (announces it as a track change again)
+  .                    clear all three fields
+  ?                    this help
+  Ctrl-C               quit
+
+Watch the counter after each send:
+  acks per frame ~1.0  the iMID is answering properly
+  acks per frame >>1   not ACKs -- interference on a floating line
+  0 acks               fine if the RX wire is off the car; judge by the DISPLAY
+
+Command-line options:  python3 duet_send.py --help
+"""
+
+
 def cycle_frames(mode, send_time, state):
     """One keep-alive cycle, in the order the head unit sends things."""
     out = [E.beacon()[0]]                                  # 10 30  keep-alive 1
@@ -300,6 +320,11 @@ def main():
                          "with timestamps. This is how you tell a real iMID from interference: "
                          "if 0x06 bytes only appear while we transmit, they are our own TX "
                          "crosstalking onto the DUET_RX wire, not the iMID answering")
+    ap.add_argument("--songlist", action="store_true",
+                    help="run the op 0x60 'Song List' experiment: walk five guesses at the "
+                         "frame's layout, ~18 s each, announcing which is live as the track "
+                         "title. Press SELECT on the iMID during each one and report what the "
+                         "list screen shows. UNPROVEN -- nothing we ever captured populates it")
     ap.add_argument("--list", action="store_true", help="list serial ports and exit")
     ap.add_argument("--dry-run", action="store_true", help="print frames instead of sending")
     a = ap.parse_args()
@@ -367,6 +392,45 @@ def main():
 
     print("mode=%s  time-message=%s  ack=%s"
           % (a.mode, "yes" if a.time else "no", "no" if a.no_ack else "yes"))
+
+    if a.songlist:
+        # Five guesses at the op 0x60 body. Everything here is unproven; the point is that the
+        # DISPLAY picks the winner. The title names the live variant so there is no counting.
+        ENTRIES = ["One Alpha", "Two Bravo", "Three Charl", "Four Delta", "Five Echo", "Six Fox"]
+        VARIANTS = [
+            ("A", "records at offset 8, tag 01, Latin-1",      dict(offset=8, tag=0x01)),
+            ("B", "records at offset 5, as op 0x51 presets",   dict(offset=5, tag=0x01)),
+            ("C", "offset 8, NO tag byte, bare text",          dict(offset=8, tag=0x00)),
+            ("D", "offset 8, tag 01, byte 2 = entry count 6",  dict(offset=8, tag=0x01, count=6)),
+            ("E", "offset 8, tag 01, UTF-16BE like iPod text", dict(offset=8, tag=0x01,
+                                                                    encoding='utf-16-be')),
+        ]
+        print("\nop 0x60 SONG LIST experiment -- %d variants, 18 s each.\n"
+              "The track TITLE names the live variant. During each one, press SELECT on the\n"
+              "iMID and look for a list. Report which letters (if any) showed entries.\n"
+              % len(VARIANTS))
+        try:
+            for letter, desc, kw in VARIANTS:
+                print("  variant %s: %s" % (letter, desc))
+                send_track(link, a.mode, state, "LIST %s" % letter, "Bench", "Claude")
+                frame = E.songlist(ENTRIES, **kw)
+                end = time.monotonic() + 18.0
+                # Deliberately NOT gated on link.stop: a READ error must never cut the
+                # transmit side short. It did exactly that the first time this ran -- the
+                # reader died during variant A and B..E each got zero seconds, which looks
+                # identical to "the variants were tried and none worked".
+                while time.monotonic() < end:
+                    try:
+                        link.send(frame)
+                    except Exception as e:
+                        print("    write failed: %s" % e); break
+                    time.sleep(0.5)
+            print("\ndone. Which variants put anything on the list screen?")
+        except KeyboardInterrupt:
+            print("\nstopped early")
+        link.stop.set()
+        return
+
     if a.mode == "hdcc":
         print("\nHDCC replica: keep-alives only, every %.3f s. Nothing to type.\n"
               "Watch for 'iMID ->' lines. If none appear within ~10 s, stop and check\n"
@@ -378,22 +442,29 @@ def main():
         except KeyboardInterrupt:
             pass
     else:
-        print("\nType  title|artist|album   (empty = resend, '.' = clear, Ctrl-C = quit)")
-        last = ("Mutter", "Rammstein", "Mutter")
+        # Entry order follows the iMID's own layout: it draws TITLE on top, then ALBUM,
+        # then ARTIST at the bottom. Typing them in render order avoids a transposition
+        # every single time. (The wire order is unchanged -- send_track still takes
+        # title, artist, album.)
+        print("\nType  title|album|artist   -- the order the iMID draws them, top to bottom")
+        print("  Enter alone = resend      .  = clear all three      ?  = help      Ctrl-C = quit")
+        last = ("Mutter", "Mutter", "Rammstein")          # title, album, artist
         try:
             while True:
                 try:
                     line = input("duet> ").strip()
                 except EOFError:
                     break
+                if line == "?":
+                    print(PROMPT_HELP); continue
                 if line == ".":
                     last = ("", "", "")
                 elif line:
                     f = (line.split("|") + ["", ""])[:3]
                     last = (f[0].strip(), f[1].strip(), f[2].strip())
-                send_track(link, a.mode, state, *last)
-                print("  sent %r / %r / %r   sent=%d  iMID: %d acks (%.1f per frame), "
-                      "%d frames (%d bad)"
+                send_track(link, a.mode, state, last[0], last[2], last[1])
+                print("  sent title=%r album=%r artist=%r   sent=%d  iMID: %d acks "
+                      "(%.1f per frame), %d frames (%d bad)"
                       % (last + (link.tx_frames, link.acks,
                                  link.acks / link.tx_frames if link.tx_frames else 0,
                                  link.rx_frames, link.rx_bad)))

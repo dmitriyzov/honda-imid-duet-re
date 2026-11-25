@@ -220,6 +220,50 @@ def presets(labels):
         p += bytes([0x01]) + t + b'\x00' * (16 - len(t))
     return bytes(p + b'\x00' * 7)
 
+# ---- op 0x60: the list-shaped frame, and the "Song List" experiment -------------------
+# UNPROVEN. op 0x60 is 114 bytes -- the exact length of the op 0x51 preset list, which holds
+# six 17-byte records of 01 + 16 bytes of NUL-padded ASCII. The stock head unit sends op 0x60
+# in every beacon group and its body is EMPTY in all 35 sightings across a CD, a tuner, a
+# thumb drive, an iPhone and the HDCC. The iMID has a screen that says "Push SELECT for Song
+# List" and nothing we have ever captured populates it, so this is the obvious candidate: an
+# envelope the stock HU always sends and never fills, because it has no list to offer.
+#
+# Nothing below is confirmed. The record offset, the tag byte and the text encoding are all
+# guesses, which is why songlist() parameterises them -- duet_send.py --songlist walks the
+# variants so the display can say which one (if any) is right.
+LIST_LEN    = 114
+LIST_HEADER = bytes([0x71, 0x60, 0x00, 0x0b, 0x00, 0x00, 0xff, 0xff])
+LIST_REC    = 17          # as op 0x51: one tag byte + 16 text bytes
+LIST_OFFSET = 8           # first byte after the captured header
+
+def songlist(entries=(), offset=LIST_OFFSET, rec=LIST_REC, tag=0x01,
+             encoding='latin1', count=None):
+    """Build the op 0x60 frame. With no entries it reproduces the captured bytes exactly.
+
+    entries   up to six strings
+    offset    where the first record starts (8 = after the header, 5 = where op 0x51 starts)
+    tag       the per-record lead byte (op 0x51 uses 0x01; 0 writes bare text)
+    encoding  'latin1' or 'utf-16-be' (the iPod family's text frames use UTF-16BE)
+    count     if not None, written to byte 2 -- a plausible "number of entries" field
+    """
+    p = bytearray(LIST_LEN)
+    p[0:len(LIST_HEADER)] = LIST_HEADER
+    p[LIST_LEN - 1] = 0xff
+    if count is not None:
+        p[2] = count & 0xff
+    room = rec - (1 if tag else 0)
+    for i, text in enumerate(list(entries)[:6]):
+        base = offset + i * rec
+        if base + rec > LIST_LEN - 1:
+            break
+        if tag:
+            p[base] = tag
+            base += 1
+        b = text.encode(encoding, 'replace')[:room]
+        p[base:base + len(b)] = b
+    return bytes(p)
+
+
 def beacon(hh=12, mm=0, pm=False, mode=SRC_IDLE):
     """The 5-frame idle beacon group, in the order the HU sends it (~40 ms apart)."""
     return [bytes.fromhex("10300000000000ffff0000000000000000"),   # t=5.078
@@ -304,12 +348,18 @@ def selftest():
     if wrap(b'\x10\x11') != bytes([0x10,0x02,0x10,0x10,0x11,0x10,0x03, checksum(b'\x10\x11')]):
         print("FAIL 0x10 not byte-stuffed"); bad += 1
     # byte 0 of every payload is its length (len = payload length - 1): 134/134 captured frames
+    # songlist() with no entries must reproduce the captured op 0x60 beacon member exactly
+    if songlist() != beacon()[4]:
+        print("FAIL empty songlist() != captured op 0x60:\n  got  %s\n  want %s"
+              % (songlist().hex(' '), beacon()[4].hex(' '))); bad += 1
+    if len(songlist(["x" * 99] * 9)) != LIST_LEN:
+        print("FAIL songlist over-long/over-many not clamped to %d" % LIST_LEN); bad += 1
     built = [nowplaying(TITLE, "x"), clock(3, 55), clock_tick(3, 0), source_mode(),
-             status()] + beacon()
+             status(), songlist(["a", "b"])] + beacon()
     for b in built:
         if b[0] + 1 != len(b):
             print("FAIL len rule: byte0=%02x len=%d  %s" % (b[0], len(b), b[:4].hex(' '))); bad += 1
-    print("self-test: %d checks, %d failures" % (len(VECTORS) + 3 + len(built), bad))
+    print("self-test: %d checks, %d failures" % (len(VECTORS) + 5 + len(built), bad))
     return bad
 
 def main():

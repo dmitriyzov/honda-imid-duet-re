@@ -347,11 +347,22 @@ It is **114 bytes — exactly the length of the `op 0x51` preset list**, which i
 records of `01` + 16 NUL-padded ASCII. `op 0x60`'s body is all zeros in every one of 35
 sightings, across a CD, a tuner, a thumb drive, an iPhone and the HDCC.
 
-That matters because the iMID has a screen that says **"Push SELECT for Song List"**, and we
-have never found what populates it. A 114-byte list-shaped frame that the stock HU sends
-religiously and never fills is the obvious candidate: the stock HU has no song list to offer
-(CD-TEXT, an "Unsupported" drive), so it sends the envelope empty. **Untested** — the way to
-test it is to fill the six records with ASCII and see whether the list screen populates.
+The obvious candidate, then, for the screen that says **"Push SELECT for Song List"** — a
+114-byte list-shaped frame the stock HU sends religiously and never fills, because it has no
+list to offer (CD-TEXT, an "Unsupported" drive).
+
+**CLOSED AS A NON-GOAL, 2026-11-25.** Not disproven — *irrelevant*. That screen is reached by
+pressing **SELECT on the head unit**, and the 2015-16 CarPlay unit replacing the radio has no
+such button and no DUET pins at all. So the list is unreachable in the finished install
+whatever fills it. Nor is the fallback text a problem: "Push SELECT for Song List" is simply
+what the iMID draws **in place of the track count**, and the bridge always sends a count
+(defaulting to "1 of 1"), so the line never appears.
+
+`tools/duet/duet_encode.py` keeps `songlist()` and `duet_send.py --songlist` walks five guesses
+at the record layout, in case this ever becomes interesting again. The builder is self-tested:
+with no entries it reproduces the captured `op 0x60` byte for byte. Nothing beyond that is
+proven, and the experiment is **unobservable without a SELECT button**, which is why it was
+never run to a conclusion.
 
 ### 4. Source byte `0x12` is the setup menu, not an audio source
 
