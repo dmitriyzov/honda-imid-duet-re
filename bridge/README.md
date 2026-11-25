@@ -43,7 +43,7 @@ label alone inverts this and nothing works.
 |---|---|---|
 | TX (GPIO17) | **`DUET_TX`** — iMID A29 / radio B5 | the head unit's output; drive this. **Level-shift 3.3 V → 5 V** — the line measured 5.1 V idle, so this is required, not conditional |
 | RX (GPIO16) | **`DUET_RX`** — iMID A13 / radio B4 | the iMID's output; listen here |
-| GND | **bare chassis** — *not* `SH_DUET` B15 | required; see the ground trap below |
+| GND | bare chassis **or** `SH_DUET` B15 — both work | **mandatory**; omitting it is the #1 failure |
 | — | `DUET_CONT` A30 / B14 | **must be ENERGISED**, but **never to a GPIO** — static ~12 V. See below |
 
 **`DUET_CONT` is not optional.** Without it the iMID never transmits and ignores everything
@@ -93,7 +93,7 @@ exactly this. See the source section of the protocol reference for the evidence.
 ## The test session, in order
 
 1. **Set the adapter's jumper to 5 V** — `DUET_TX` measured 5.1 V idle. No divider needed.
-2. Wire TX → `A29`, RX → `A13`, GND → **bare chassis**. **Leave `DUET_CONT` (A30) alone** — it
+2. Wire TX → `A29`, RX → `A13`, GND → chassis or `SH_DUET`. **Leave `DUET_CONT` (A30) alone** — it
    must stay energised or the iMID will not say a word — and make sure nothing else is driving
    `A13` at the same time as the adapter.
 3. `--mode hdcc` (run it with plain `python3`, **not** `python3 -I` — isolated mode hides the

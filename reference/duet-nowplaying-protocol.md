@@ -236,30 +236,33 @@ The other iMID frame, op `0xd7` (`08 d7 00 00 05 00 00 00 00`), was sent once at
 
 # The ground trap — a full day lost to it, 2026-11-25
 
-Everything in this document was already correct. A whole bench day was still lost, and the cause
-was one wire: **the adapter's ground must go to BARE CHASSIS.**
+Everything in this document was already correct. A whole bench day was still lost to one wire:
+**the adapter's ground was not connected to anything at all.**
 
-`SH_DUET` (`B15`) is grounded at the **head unit** end. With the radio unplugged it is a
-floating wire, so an adapter grounded there has no reference shared with the iMID. It had worked
-earlier only because the radio happened to be plugged in and grounding it; the moment the radio
-came out, the ground went with it and the symptoms moved somewhere else entirely.
+Note what this is *not*. **Either ground works** — bare chassis or `SH_DUET` (`B15`); both were
+tested on the car and both render, and `B15` reads continuous to chassis. The fault was simply
+**no ground**, which is easy to leave that way while re-pinning other wires, and impossible to
+guess from the symptoms.
 
-**What a floating ground looks like.** Not one of these looks like a ground fault:
+*(An earlier revision of this section claimed `B15` was grounded only at the head-unit end and
+told you to use chassis instead. That was wrong — corrected the same day by testing both.)*
+
+**What a missing ground looks like.** Not one of these looks like a ground fault:
 
 | symptom | what it looks like | what it is |
 |---|---|---|
 | `DUET_TX` (`B5`) reads a flat **5.2 V** while transmitting 100% busy | "the protocol is wrong" | the line is not being driven at all |
-| `DUET_RX` (`B4`) floats to **8.2 V** | "Honda uses 8 V logic" | no reference — **and it is over the FT232RL's 5.5 V input limit, so the adapter is being damaged while you debug** |
+| `DUET_RX` (`B4`) reads **8.2 V** | "Honda uses 8 V logic" | measured with no ground reference — **and 8.2 V is over the FT232RL's 5.5 V input limit, so the adapter is being damaged while you debug** |
 | stray `0x06` bytes arrive and are counted as ACKs | "the link is alive but the iMID ignores us" | noise. **3.28 acks per frame**, where a real iMID sends exactly 1.00 |
-| the iMID's frames arrive with the first bit of every run of 1s missing | "open-collector line with a missing pull-up" | **wrong — this was my diagnosis and it was wrong.** It is a floating reference |
+| the iMID's frames arrive with the first bit of every run of 1s missing | "open-collector line with a missing pull-up" | **wrong — this was my diagnosis and it was wrong.** No ground reference |
 
 **The meter test, which settles it in 30 seconds.** Transmit frames back to back and read
 `DUET_TX` (`B5`) against chassis with a multimeter:
 
 - **~1.2 V** — the adapter is driving the line. (Low, not mid-rail, because a now-playing frame
   is mostly `0x00` padding, so the line sits low much more than half the time.)
-- **~5.2 V** — not driving. Ground, or the jumper is not on the terminal. Stop and fix that
-  before running another test.
+- **~5.2 V** — not driving. **Check the ground wire first**, then whether the jumper is on the
+  terminal. Stop and fix that before running another test.
 
 **Retracted:** the claim that `DUET_RX` is open-collector with its pull-up inside the head unit,
 and the instruction to plug `B4` into the radio to "restore" it. That instruction is what pulled
@@ -274,7 +277,8 @@ now prints **acks per frame** and warns when the ratio is not ~1.0, so that part
 positive cannot recur.
 
 **Confirmed working again, 2026-11-25**, with the radio present but mute: adapter TX → `B5`
-`DUET_TX`, adapter GND → bare chassis, adapter RX **off the car entirely**, `B4` empty, `B14`
+`DUET_TX`, adapter GND → bare chassis **or** `B15` `SH_DUET` (both verified), adapter RX **off
+the car entirely**, `B4` empty, `B14`
 `DUET_CONT` and `B15` `SH_DUET` in the radio, key in ACC. Title, artist and album render.
 **Reception is not required** — the HDCC never listens either, so judge by the display, never by
 the ack count.
