@@ -42,7 +42,7 @@ label alone inverts this and nothing works.
 | ESP32 | goes to | note |
 |---|---|---|
 | TX (GPIO17) | **`DUET_TX`** — iMID A29 / radio B5 | the head unit's output; drive this. **Level-shift 3.3 V → 5 V** — the line measured 5.1 V idle, so this is required, not conditional |
-| RX (GPIO16) | **`DUET_RX`** — iMID A13 / radio B4 | the iMID's output; listen here |
+| RX (GPIO16) | **`DUET_RX`** — iMID A13 / radio B4 | the iMID's output. **Optional — leave it unconnected.** Reception is never required (the HDCC never listens). If you do connect it, **level-shift 5 V → 3.3 V**: ESP32 pins are not 5 V tolerant, and this line was measured at **8.2 V** with its reference floating |
 | GND | **bare chassis** | **mandatory.** `SH_DUET` B15 works *only while the radio is plugged in* — the radio is what grounds it. With no radio it floats. |
 | — | `DUET_CONT` A30 / B14 | **must be ENERGISED**, but **never to a GPIO** — static ~12 V. See below |
 
