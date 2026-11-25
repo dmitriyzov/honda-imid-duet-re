@@ -197,8 +197,9 @@ Comparing three setups on the car (nothing on DUET / Metra HDCC / stock HU) show
 you edit its clock **only** when a live peer is present *and* that peer does not advertise the
 time. So:
 
-- **Omit the time message** → *probably* the iMID keeps its own clock and the owner sets it from
-  the steering wheel, so **the bridge needs no time source at all.** Preferred, but see below.
+- **Omit the time message** → the iMID keeps whatever time it has, but **you cannot set it**:
+  its own clock menu was frozen in every configuration tested on the car, with the time message
+  and without it. So omitting the message does not buy the bridge out of needing a clock.
 - **Send the time message every beacon** → the bridge owns the clock and must source the time.
 
 ⚠ **Which lever actually controls it is not settled.** Two differences between the HDCC (clock

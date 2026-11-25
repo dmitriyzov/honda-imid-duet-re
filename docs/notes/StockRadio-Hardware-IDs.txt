@@ -2,8 +2,8 @@ Stock screenless radio (39100-T0A-A213-M1, 7-speaker) — board teardown / chip 
 =================================================================================
 2026-11-12. User opened the ORIGINAL radio that came with the 2014 CR-V — the one
 that already talks to the installed 2012-14 (video-capable) iMID over DUET/GA-NET.
-This is the DUET "reference implementation" we wanted to dump. Photos:
-~/Downloads/IMG_9670.JPG .. IMG_9677.JPG.
+This is the DUET "reference implementation" we wanted to dump. (Board photos were taken
+during the teardown and are not published.)
 
 BOARDS
 ------

@@ -29,7 +29,7 @@ NK_extracted/
 MEF_sections/
 extract-wince-rom/
 
-# bulk machine-generated dumps - regenerate with tools/, see docs/09-workbench.md
+# bulk machine-generated dumps - regenerate with the scripts in tools/
 *-RTTI-classes.json
 *-Source-Strings.txt
 *-Metadata-Trace.txt

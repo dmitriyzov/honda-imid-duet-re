@@ -338,7 +338,7 @@ Wires the user reverse-engineered for it to work: ACC, GND, +12V, DUET_TX, DUET_
 DUET_CONT, B_CAN-H, B_CAN-L. KEY: clock-set did NOT work until DUET_CONT was tied to ACC
 -> confirms DUET_CONT = a DUET WAKE/ENABLE line (matches the "control signal" name).
 
-BOARD (photo ~/Downloads/IMG_5179.JPG):
+BOARD (from teardown photos, not published):
   - STM32 (64-pin LQFP, ST logo) = the CAN<->DUET brain. ARM Cortex-M -> easy to reverse
     (unlike Honda V850/Panasonic).
   - TI TPA3111D1 10W class-D amp + Omron G6S-2 12VDC relay = chime/beep audio injection.

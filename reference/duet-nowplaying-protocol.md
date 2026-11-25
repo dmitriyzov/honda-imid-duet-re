@@ -1194,6 +1194,13 @@ And one more, which is what separates "ACKed" from "displayed":
 **7:11 AM**, sent in every keep-alive cycle, changed the iMID's display to 7:11. So the bridge
 owns the clock simply by advertising it, exactly as the stock head unit does.
 
+**Confirmed again 2026-11-25 with arbitrary times.** `duet_send.py --clock HH:MM` takes any
+24-hour time, converts it to the 12-hour + meridiem form the message wants, and sends it in
+place of the local time. Driving the display to times it was not already showing is what makes
+the write observable at all — matching the real clock proves nothing. The encoder was checked
+against a capture first: 3:47 AM builds `05 3a 01 f3 47 05`, against the captured
+`05 3a 01 f3 34 05` for 3:34 AM.
+
 ⚠ **This reverses an earlier conclusion in this file** that the clock was not controllable from
 DUET. That test was run with the stock radio *completely* unplugged, which independently breaks
 rendering (see below) — the frames were ACKed and ignored, and the negative result was an

@@ -12,7 +12,7 @@ Three devices live here, none of them the CarPlay head unit:
 - the **2012–14 iMID** — a Johnson Controls unit (Renesas SH7761 / QNX / ETFS / Flash).
 
 The CarPlay head-unit firmware ("Sasanqua", which speaks **B_CAN**, not DUET) is a
-separate project: **[honda-sasanqua-re](https://github.com/dmitriyzov/honda-sasanqua-re)**.
+separate project: **[honda-sasanqua-re](https://github.com/dmitriyzov/honda-sasanqua-re)** (**still private** — the link will 404 for now).
 The two repos meet at exactly one seam — the CarPlay→iMID bridge — and each points at the
 other there.
 
@@ -32,17 +32,18 @@ other there.
 | Which bus carries now-playing | **Verified by physical ablation.** It is **DUET** — unplugging GA-Net and both B_CAN wires leaves titles working; unplugging DUET_RX blanks the title on the next track change |
 | Frame structure | **Verified on 1122/1123 frames.** `10 02 <len> <op> <data> 10 03 <ck>`, where `len` = payload length − 1. Each type is an (op, len) pair; op `0x50` = display/info, byte 2 selects now-playing text vs clock |
 | Handshake | **Verified.** The link is *symmetric* — both sides send framed messages and both ACK with `0x06`. The **iMID is the initiator**: at power-up it polls with op `0xd4` in ~30 ms bursts until the head unit answers, and only then does the HU transmit. **Answering is optional, not a gate** — the Metra HDCC never answers and the iMID works regardless, so replying only stops the polling |
-| `op 0x3a` clock tick | **Fully decoded, and it carries the WHOLE time** — byte 3 = hour (BCD, `0xF` blanks the tens digit), byte 4 = minute, byte 5 = `05` AM / `06` PM. **This one frame sets the iMID clock with no menu interaction**, which is how the Metra HDCC does it. Supersedes the earlier "minute tick" reading, which wrongly called bytes 3 and 5 constants |
-| Minimum viable head unit | **Measured against a real product.** A Metra HDCC-01 holds the link with **two fixed frames every ~5 s** (`10 30` + `71 60`) plus `op 0x3a` when the time changes — no status frame, no disc indicator, no ACKs. The encoder already emits all three byte-for-byte |
-| `29 30` frame | **Partly decoded, and reclassified.** It is a **media status** (~1.0 s) sent *only while a source plays* — not a presence heartbeat, and it carries **no clock**. Track index, elapsed seconds, offered-field list and a change-pending bit identified |
-| "HU present" signal | **Verified.** A 5-frame **idle beacon group every ~5.15 s**, sent when nothing is playing and mutually exclusive with the media status. It carries the minute, which is why the iMID defers its own clock menu |
-| `0b 50 12 0a` clock-set frames | **Fully decoded.** byte 9 = hour (BCD, 12-hour), byte 10 = minute (BCD), **byte 7 = meridiem** (`01` AM / `02` PM), byte 6 = edit-state bitfield whose low nibble is the selected field (2 = hour, 3 = minute). Settled by a capture that walks the hour 1 PM → 12 PM → 11 AM → 10 AM |
+| Time message (sets the clock) | **Fully decoded and driven on the car.** A single message carries the whole time: hour and minute as packed BCD (`0xF` blanks a leading zero) plus an AM/PM byte. **It sets the iMID's clock outright, with no menu interaction** — verified 2026-11-25 by sending arbitrary times from a laptop and watching the display follow (`duet_send.py --clock HH:MM`). The iMID's *own* clock menu stays frozen whether the message is sent or not, which is also how the car behaves with its stock radio — so the bridge must carry a time source of its own. Supersedes an earlier "minute tick" reading, which wrongly called two of those bytes constants |
+| Minimum viable head unit | **Measured against a real product.** A Metra HDCC-01 holds the link with **two fixed messages every ~5 s** (a short status, and the 114-byte list message) plus `op 0x3a` when the time changes — no status frame, no disc indicator, no ACKs. The encoder already emits all three byte-for-byte |
+| Media status message | **Partly decoded, and reclassified.** It is a **media status** (~1.0 s) sent *only while a source plays* — not a presence heartbeat, and it carries **no clock**. Track index, elapsed seconds, offered-field list and a change-pending bit identified |
+| "HU present" signal | **Verified.** A 5-message **idle beacon group every ~5 s** (exactly 4.992 s under the Metra HDCC; it drifts under the stock radio), sent when nothing is playing and mutually exclusive with the media status. It carries the minute, which is why the iMID defers its own clock menu |
+| The clock-set messages the stock menu sends | **Fully decoded.** byte 9 = hour (BCD, 12-hour), byte 10 = minute (BCD), **byte 7 = meridiem** (`01` AM / `02` PM), byte 6 = edit-state bitfield whose low nibble is the selected field (2 = hour, 3 = minute). Settled by a capture that walks the hour 1 PM → 12 PM → 11 AM → 10 AM |
 | How the iMID knows the source (CD vs AM vs FM) | **SOLVED — there is no mode byte.** Each source has its own opcode family, and **byte 2 of the `op 0x30` status frame is the selector** (`0x03` disc, `0x01` tuner). Disc sends `29 30 03` + `op 0x50` text; the tuner sends `22 30 01` + `op 0x51` presets + `op 0xdf` frequency. `op 0x32` byte 2 turned out to be a **disc indicator** (`0x40` disc, `0x30` off *and* AM *and* FM), not an enum |
 | Tuner frames | **Decoded** (not needed by the bridge, but they prove the disc family is the right one to copy). `op 0xdf` = tuned frequency as 24-bit kHz; `op 0x51` = the six preset labels as 17-byte ASCII records; `22 30 01` bytes 9–11 = frequency in packed BCD with `0xF` blanking |
 | DUET / iMID pinout | **Verified** from the Honda SM — [reference/duet-pinout.csv](reference/duet-pinout.csv) |
 | iMID internals | **Reported (9th-gen Accord), Inferred for CR-V.** JCI SH7761 / QNX / ETFS / Adobe Flash GUI; firmware obtainable via the HDS/HFL updater cache |
 | DUET payload length | **Solved.** Every now-playing payload is exactly **71 bytes**. Disc family: 5 header + type + tag + 64 bytes of Latin-1. iPod family: same 71 bytes but **UTF-16BE**, so 32 characters |
 | iPod / USB family | **Decoded and driven on the car.** `op 0x30` len 32 with byte 2 = `0x06`, and `op 0x50` **sub-type `0x06`** text in UTF-16BE (fields `50`/`51`/`52`). Gives an **iPod icon instead of a CD icon**, accented/Cyrillic text, a track counter and a progress bar — and works with the iMID's own USB port empty |
+| What the iMID needs before it renders anything | **SOLVED, 2026-11-25 — and it is less than we thought.** No head unit is required: the stock radio can be **completely removed**. Exactly three things are needed — `DUET_CONT` (iMID `A30` / radio `B14`) energised from ACC-switched 12 V, `DUET_TX` (iMID `A29` / radio `B5`) driven, and **the sender's ground on bare chassis metal**. Grounding to `SH_DUET` (`B15`) instead works *only while the radio is plugged in*, because the radio is what grounds that pin — which is why "radio present" and "ground present" looked like one variable for a day. Receiving is never required; `DUET_CONT` is static ~12 V and must **never** reach a GPIO |
 | CarPlay → iMID bridge | **WORKING ON THE CAR (2026-11-22)** — title/artist/album, track counter and progress bar driven onto the iMID from a laptop. Transmit side built and verified ([bridge/](bridge/)): portable C99 frame builder + flashable ESP32 sketch, byte-for-byte equal to captured HU frames. **The open problem is the metadata source** — CarPlay emits no track text on B_CAN, only an "Apps" status. Read [bridge/README.md](bridge/README.md) before building |
 
 ## Layout
@@ -62,7 +63,7 @@ none of which is here. See [LICENSE](LICENSE) and [LEGAL.md](LEGAL.md).
 
 ## Related
 
-- **[honda-sasanqua-re](https://github.com/dmitriyzov/honda-sasanqua-re)** — the 2015–16
+- **[honda-sasanqua-re](https://github.com/dmitriyzov/honda-sasanqua-re)** (**private for now**) — the 2015–16
   Mitsubishi/Melco "Sasanqua" CarPlay head-unit firmware (MEF package, camera exit-delay,
   V850 syscon, the CarPlay→B_CAN masquerade for the *newer* iMID). That repo is the source
   of the CarPlay now-playing data this bridge forwards.

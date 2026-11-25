@@ -72,7 +72,7 @@ upstream, so the bridge reads the external-display path that already carries tra
 anything CarPlay-specific. **The CD icon is no longer the cost**: the iPod/USB family is
 decoded and renders with an iPod icon and UTF-16 text. Cover art remains out of reach. See
 [../bridge/README.md](../bridge/README.md) and the sibling
-[honda-sasanqua-re](https://github.com/dmitriyzov/honda-sasanqua-re) repo.
+[honda-sasanqua-re](https://github.com/dmitriyzov/honda-sasanqua-re) repo (still private).
 
 **Solved since the last pass:** the payload pad length (71 bytes), the frame **length/opcode**
 structure, and the **handshake** — the iMID initiates, and answering its poll with `0x06` is
