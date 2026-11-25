@@ -199,8 +199,15 @@ def cycle_frames(mode, send_time, state):
     """One keep-alive cycle, in the order the head unit sends things."""
     out = [E.beacon()[0]]                                  # 10 30  keep-alive 1
     if send_time:
-        t = time.localtime()
-        out.append(E.clock_tick((t.tm_hour % 12) or 12, t.tm_min, pm=t.tm_hour >= 12))
+        fixed = state.get('clock')
+        if fixed:
+            # A deliberately WRONG time, so "the clock changed" is observable. Sending the
+            # laptop's own time proves nothing when the iMID already agrees with it.
+            hh12, mm, pm = fixed
+        else:
+            t = time.localtime()
+            hh12, mm, pm = (t.tm_hour % 12) or 12, t.tm_min, t.tm_hour >= 12
+        out.append(E.clock_tick(hh12, mm, pm=pm))
     if state.get('family') == 'disc':
         out.append(E.source_mode(E.SRC_CD))                # disc indicator
     out.append((None, HDCC_PAIR_GAP))                      # the HDCC's 200 ms gap
@@ -316,7 +323,13 @@ def main():
     ap.add_argument("--duration", type=int, default=240, metavar="SEC",
                     help="assumed track length, used to drive the progress bar (default 240)")
     ap.add_argument("--time", action="store_true",
-                    help="also send the time message each cycle (the stock radio does)")
+                    help="also send the time message each cycle (the stock radio does), using "
+                         "this computer's local time")
+    ap.add_argument("--clock", metavar="HH:MM",
+                    help="send THIS time instead of the computer's, as 24-hour HH:MM (e.g. "
+                         "--clock 3:47 or --clock 15:47). Implies --time. Use a time the iMID "
+                         "is NOT already showing, otherwise you cannot tell whether it changed. "
+                         "The value is static -- it will not tick forward")
     ap.add_argument("--no-ack", action="store_true",
                     help="never answer the iMID (the HDCC never does)")
     ap.add_argument("--listen", type=float, default=0.0, metavar="SEC",
@@ -388,9 +401,23 @@ def main():
             print("\nWe transmitted NOTHING, so every one of these came from the car.")
         return
 
+    fixed_clock = None
+    if a.clock:
+        try:
+            hh, mm = (int(x) for x in a.clock.split(":"))
+        except ValueError:
+            sys.exit("--clock wants 24-hour HH:MM, e.g. --clock 15:47")
+        if not (0 <= hh <= 23 and 0 <= mm <= 59):
+            sys.exit("--clock out of range: %s (want 00:00..23:59)" % a.clock)
+        fixed_clock = ((hh % 12) or 12, mm, hh >= 12)
+        a.time = True
+        print("clock: sending %d:%02d %s every %.3f s"
+              % (fixed_clock[0], mm, "PM" if fixed_clock[2] else "AM", HDCC_PERIOD))
+        print("  The clock only goes out while NOTHING is playing -- send a track and it stops.")
+
     link = Link(ser, do_ack=not a.no_ack)
     state = {'track': 0, 'elapsed': 0, 'playing': False, 'family': a.family,
-             'total': a.total, 'duration': a.duration}
+             'total': a.total, 'duration': a.duration, 'clock': fixed_clock}
     threading.Thread(target=link.ack_loop, daemon=True).start()
     threading.Thread(target=periodic, args=(link, a.mode, a.time, state), daemon=True).start()
 
