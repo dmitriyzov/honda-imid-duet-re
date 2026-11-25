@@ -50,7 +50,22 @@ alone inverts this and nothing works.
 
   adapter TX  -> DUET_TX  (iMID A29 / radio B5)   the head unit transmits here
   adapter RX  <- DUET_RX  (iMID A13 / radio B4)   the iMID transmits here
-  adapter GND -> SH_DUET (B15) or chassis         (required)
+  adapter GND -> BARE CHASSIS                     (required -- see below)
+
+GROUND IS THE #1 FAILURE. Use bare chassis metal, NOT SH_DUET (B15). B15 is grounded at the
+HEAD UNIT end, so with the radio unplugged it is a floating wire, and the adapter then has no
+reference shared with the iMID. Symptoms of a floating ground, all of which look like a
+protocol fault and none of which look like a ground fault:
+  * the TX line does not move when you transmit (see the meter test below)
+  * DUET_RX floats to ~8 V -- ABOVE the FT232RL's 5.5 V input limit, so you are also
+    damaging the adapter while you debug
+  * stray 0x06 bytes arrive and get counted as ACKs, so the link looks alive when it is dead
+  * the iMID's frames arrive with bits missing -- every run of 1s loses its first bit
+
+THE METER TEST -- do this before believing anything else. Transmit frames back to back and
+read DUET_TX (B5) against chassis with a multimeter:
+  ~1.2 V  the adapter is driving the line. Good.
+  ~5.2 V  the line is not being driven: no ground, or the jumper is not on the terminal.
   never touch DUET_CONT (A30 / B14): static ~12 V -- but it MUST be energised, or the
   iMID never transmits and ignores everything sent to it.
 
@@ -82,7 +97,11 @@ class Link:
 
     def __init__(self, ser, do_ack=True, log=print):
         self.ser, self.do_ack, self.log = ser, do_ack, log
-        self.acks = self.rx_frames = self.rx_bad = 0
+        self.acks = self.rx_frames = self.rx_bad = self.tx_frames = 0
+        # tx_frames exists so the ACK count can be read as a RATIO. The captures show
+        # the iMID ACKs exactly one per head-unit frame, so acks/tx_frames should be
+        # ~1.0. Far above 1.0 means the ACKs are not ACKs -- most likely 0x06-shaped
+        # noise on a floating RX, which looks exactly like a healthy link otherwise.
         self.stop = threading.Event()
         self.wlock = threading.Lock()
 
@@ -92,6 +111,7 @@ class Link:
             self.ser.flush()
 
     def send(self, payload):
+        self.tx_frames += 1
         self._write(E.wrap(payload))
 
     def ack_loop(self):
@@ -274,6 +294,11 @@ def main():
                     help="also send the time message each cycle (the stock radio does)")
     ap.add_argument("--no-ack", action="store_true",
                     help="never answer the iMID (the HDCC never does)")
+    ap.add_argument("--listen", type=float, default=0.0, metavar="SEC",
+                    help="transmit NOTHING for SEC seconds and report every byte that arrives, "
+                         "with timestamps. This is how you tell a real iMID from interference: "
+                         "if 0x06 bytes only appear while we transmit, they are our own TX "
+                         "crosstalking onto the DUET_RX wire, not the iMID answering")
     ap.add_argument("--list", action="store_true", help="list serial ports and exit")
     ap.add_argument("--dry-run", action="store_true", help="print frames instead of sending")
     a = ap.parse_args()
@@ -303,6 +328,35 @@ def main():
                  "  isolated mode hides user site-packages. Drop the -I.\n"
                  "  Otherwise:  python3 -m pip install pyserial")
         ser = serial.Serial(a.port, BAUD, bytesize=8, parity=PARITY, stopbits=1, timeout=0.1)
+
+    if a.listen:
+        import collections
+        print("listening for %.0f s, transmitting nothing. Ctrl-C to stop early." % a.listen)
+        t0 = time.monotonic(); seen = collections.Counter(); first = last = None; n = 0
+        try:
+            while time.monotonic() - t0 < a.listen:
+                b = ser.read(1)
+                if not b:
+                    continue
+                t = time.monotonic() - t0
+                seen[b[0]] += 1; n += 1
+                if first is None:
+                    first = t
+                last = t
+                if n <= 40:
+                    print("  %7.3f s  %02x" % (t, b[0]))
+        except KeyboardInterrupt:
+            pass
+        if not n:
+            print("\nSILENCE: not one byte in %.0f s." % a.listen)
+            print("A powered, enabled iMID on a good link sends 0x06 the moment it is spoken to,")
+            print("so silence while we are quiet is EXPECTED and proves nothing by itself --")
+            print("the point of this run is the comparison with a run that does transmit.")
+        else:
+            print("\n%d bytes in %.0f s (first at %.3f s, last at %.3f s)" % (n, a.listen, first, last))
+            print("byte values: %s" % ", ".join("%02x x%d" % (v, c) for v, c in seen.most_common(10)))
+            print("\nWe transmitted NOTHING, so every one of these came from the car.")
+        return
 
     link = Link(ser, do_ack=not a.no_ack)
     state = {'track': 0, 'elapsed': 0, 'playing': False, 'family': a.family,
@@ -337,20 +391,34 @@ def main():
                     f = (line.split("|") + ["", ""])[:3]
                     last = (f[0].strip(), f[1].strip(), f[2].strip())
                 send_track(link, a.mode, state, *last)
-                print("  sent %r / %r / %r   iMID: %d acks, %d frames (%d bad)"
-                      % (last + (link.acks, link.rx_frames, link.rx_bad)))
+                print("  sent %r / %r / %r   sent=%d  iMID: %d acks (%.1f per frame), "
+                      "%d frames (%d bad)"
+                      % (last + (link.tx_frames, link.acks,
+                                 link.acks / link.tx_frames if link.tx_frames else 0,
+                                 link.rx_frames, link.rx_bad)))
         except KeyboardInterrupt:
             pass
 
     link.stop.set()
-    print("\niMID sent %d ACKs and %d frames (%d with bad checksums)."
-          % (link.acks, link.rx_frames, link.rx_bad))
+    ratio = link.acks / link.tx_frames if link.tx_frames else 0
+    print("\nsent %d frames; iMID sent %d ACKs (%.2f per frame) and %d frames (%d bad)."
+          % (link.tx_frames, link.acks, ratio, link.rx_frames, link.rx_bad))
+    if link.acks and not 0.5 <= ratio <= 1.5:
+        print("WARNING: the iMID ACKs exactly ONE per frame (66/66 in great-duet-capture.csv).\n"
+              "  %.2f per frame is not an ACK pattern. Suspect 0x06-shaped noise on a floating\n"
+              "  RX rather than a live link -- unplug the RX wire and see if the count survives."
+              % ratio)
     if link.acks == 0 and link.rx_frames == 0 and not a.dry_run:
         print("Nothing came back at all. In order of likelihood:\n"
-              "  1. DUET_CONT (A30) not energised -- the iMID stays mute, see bridge/README.md\n"
-              "  2. RX wire or ground not connected\n"
-              "  3. logic level mismatch (measure A29's idle voltage: 3.3 V or 5 V?)\n"
-              "  4. something else still driving A13")
+              "  1. GROUND. Adapter GND must be on BARE CHASSIS, not SH_DUET (B15) -- B15 is\n"
+              "     grounded at the head unit, so it floats when the radio is unplugged.\n"
+              "     Confirm with the meter test: transmit and read DUET_TX (B5) vs chassis.\n"
+              "     ~1.2 V = driving, ~5.2 V = not driving. This is the #1 cause.\n"
+              "  2. DUET_CONT (A30 / B14) not energised -- the iMID stays mute\n"
+              "  3. the TX jumper is not actually on the B5 terminal\n"
+              "  4. something else still driving the line\n"
+              "  NOTE: 0 acks alone is NOT a fault if the RX wire is off the car. The iMID does\n"
+              "  not need to be heard -- the HDCC never listens. Judge by the DISPLAY.")
 
 
 if __name__ == "__main__":

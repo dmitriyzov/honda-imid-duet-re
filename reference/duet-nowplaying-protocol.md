@@ -234,6 +234,53 @@ The other iMID frame, op `0xd7` (`08 d7 00 00 05 00 00 00 00`), was sent once at
 
 ---
 
+# The ground trap — a full day lost to it, 2026-11-25
+
+Everything in this document was already correct. A whole bench day was still lost, and the cause
+was one wire: **the adapter's ground must go to BARE CHASSIS.**
+
+`SH_DUET` (`B15`) is grounded at the **head unit** end. With the radio unplugged it is a
+floating wire, so an adapter grounded there has no reference shared with the iMID. It had worked
+earlier only because the radio happened to be plugged in and grounding it; the moment the radio
+came out, the ground went with it and the symptoms moved somewhere else entirely.
+
+**What a floating ground looks like.** Not one of these looks like a ground fault:
+
+| symptom | what it looks like | what it is |
+|---|---|---|
+| `DUET_TX` (`B5`) reads a flat **5.2 V** while transmitting 100% busy | "the protocol is wrong" | the line is not being driven at all |
+| `DUET_RX` (`B4`) floats to **8.2 V** | "Honda uses 8 V logic" | no reference — **and it is over the FT232RL's 5.5 V input limit, so the adapter is being damaged while you debug** |
+| stray `0x06` bytes arrive and are counted as ACKs | "the link is alive but the iMID ignores us" | noise. **3.28 acks per frame**, where a real iMID sends exactly 1.00 |
+| the iMID's frames arrive with the first bit of every run of 1s missing | "open-collector line with a missing pull-up" | **wrong — this was my diagnosis and it was wrong.** It is a floating reference |
+
+**The meter test, which settles it in 30 seconds.** Transmit frames back to back and read
+`DUET_TX` (`B5`) against chassis with a multimeter:
+
+- **~1.2 V** — the adapter is driving the line. (Low, not mid-rail, because a now-playing frame
+  is mostly `0x00` padding, so the line sits low much more than half the time.)
+- **~5.2 V** — not driving. Ground, or the jumper is not on the terminal. Stop and fix that
+  before running another test.
+
+**Retracted:** the claim that `DUET_RX` is open-collector with its pull-up inside the head unit,
+and the instruction to plug `B4` into the radio to "restore" it. That instruction is what pulled
+`B4` to 8.2 V and fed it into a 5 V input. `B4` belongs to the iMID's transmitter; leave it out
+of the radio and measure any Honda line before connecting it to anything — the pinout already
+notes that some are driven at ~10 V internally.
+
+**Also retracted, and this is the bigger one:** every "the link is alive but nothing renders"
+conclusion from 2026-11-24/25, and with it the whole "rendering needs the radio's Connector A"
+line of reasoning. Those were read off an ack counter that was counting noise. `tools/duet/duet_send.py`
+now prints **acks per frame** and warns when the ratio is not ~1.0, so that particular false
+positive cannot recur.
+
+**Confirmed working again, 2026-11-25**, with the radio present but mute: adapter TX → `B5`
+`DUET_TX`, adapter GND → bare chassis, adapter RX **off the car entirely**, `B4` empty, `B14`
+`DUET_CONT` and `B15` `SH_DUET` in the radio, key in ACC. Title, artist and album render.
+**Reception is not required** — the HDCC never listens either, so judge by the display, never by
+the ack count.
+
+---
+
 # Full re-audit of every capture — 2026-11-23
 
 Once the physical layer was finally right (8E1) there was a fair question: had any of the
