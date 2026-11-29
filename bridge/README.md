@@ -8,10 +8,26 @@ plugged into the iMID's own USB port, so the CD icon this project long treated a
 cost is **not** a cost any more. You get an iPod icon and UTF-16 text (accents, Cyrillic), at
 32 characters per field instead of 64. The disc family remains as a fallback.
 
-Cover art is still out of reach: artwork never leaves the head unit on any bus we can see.
+Cover art stays out of reach **for this bridge**, because it is not on DUET — measured, not
+assumed. Whether it crosses some *other* bus is open: the 2015-16 owner's manual shows the same
+artwork tile on the iMID in touchscreen cars, where the iMID has no USB port and no DUET at all,
+so there it must arrive over GA-Net or B_CAN. See [../reference/ga-net.md](../reference/ga-net.md).
 
 The **metadata source** is unchanged — patch the head unit so CarPlay's now-playing is emitted
 on the existing external-display path.
+
+⚠ **That path is not DUET.** The 2015-16 display-audio head unit has **no DUET pins at all**
+(`NAVI_15.pdf`: zero occurrences of the word). Its link to an iMID is **GA-Net** (`D1` GA BUS- /
+`D7` GA BUS+) and **B_CAN** (`C3` B-CAN_L / `C13` B-CAN_H), so the bridge reads one of those and
+writes DUET. Status of each, honestly:
+
+- **B_CAN** — no valid capture of *this* head unit exists yet; the USB-CAN interface arrived
+  2026-11-27. **Test this first**: the tool is already in hand and it costs nothing.
+- **GA-Net** — "the head unit emits now-playing here" is a **hypothesis**. It rests on eight
+  class names in the firmware (`GaNetDataInfo`, `GaNetStatusInfo`, `GaNetSlaveInfo`,
+  `GaNetKeyCmdInfo` and four more), **none of which is a display or text method**. Reading the
+  bus needs a comparator front-end built first — see
+  [../reference/ga-net.md](../reference/ga-net.md).
 
 That makes the bridge's input the *existing, already-working* CD/USB metadata path rather
 than anything CarPlay-specific, which is what the firmware work in the sibling

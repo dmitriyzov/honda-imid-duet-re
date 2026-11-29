@@ -39,3 +39,8 @@ AudioUnit-ConnA-power,A24,ACC,-,in,switched 12V (wake)
 AudioUnit-ConnA-power,A12,SCTY_RADIO_SW,-,in,anti-theft/security interlock (from MICU)
 AudioUnit-ConnA-power,A13,K_LINE,-,bidir,ISO9141/KWP2000 diagnostic serial (HDS)
 AudioUnit-ConnA-power,A21,SWD+B,-,out,amp remote-enable output
+iMID-5P-ConnB,B1,USB_GND,-,-,ground for the USB communication signal. Connector B exists only on the normal-audio (no-touchscreen) variant
+iMID-5P-ConnB,B2,USB_DATA+,-,bidir,USB data
+iMID-5P-ConnB,B3,USB_DATA-,-,bidir,USB data
+iMID-5P-ConnB,B4,USB_VBUS,-,out of iMID,iMID OUTPUTS 5 V to the attached device. Honda SM wording: Outputs power source for USB device. This is what makes the iMID the USB HOST on one-display cars
+iMID-5P-ConnB,B5,USB_SH,-,-,shield for B1-B4

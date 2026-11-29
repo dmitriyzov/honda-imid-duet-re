@@ -44,9 +44,20 @@ buses on the same connector.
 - **GA-Net** — Honda's IEBus (`GA_BUS±`). Present on the connector but **not** the
   now-playing path here (ablation above).
 
-Only the **no-navigation** iMID variant carries DUET *and* the camera pins; nav-equipped
-cars leave `DUET_*` and the camera pins Not Used and feed the iMID over GA-Net/B_CAN. This
-confirms DUET is specifically the base/no-screen-radio audio-display link.
+DUET is **not a model-year feature**. It tracks whether the head unit has **its own screen**:
+
+| iMID variant | `A13` / `A29` / `A30` |
+|---|---|
+| 2013, **without** navigation | `DUET_RX` / `DUET_TX` / `DUET_CONT` |
+| 2013, **with** navigation | **Not Used** |
+| 2015, with **normal audio** | `DUET_RX` / `DUET_TX` / `DUET_CONT` |
+| 2015, with **display audio** | **Not Used** |
+
+A 2013 nav car already had no DUET; a 2015 non-display car still has it. Screenless radio →
+DUET, and the iMID is that radio's entire front panel. Head unit with its own screen → the
+iMID drops to GA-Net and B_CAN, and loses its USB port and its analog audio pins at the same
+time. `NAVI_15.pdf`, the 2015-16 display-audio head unit's own connector list, contains the
+word DUET **zero** times. Honda did not move a big job onto a slower bus — the job shrank.
 
 Full pinout: [../reference/duet-pinout.csv](../reference/duet-pinout.csv).
 
@@ -102,10 +113,24 @@ across every capture, 3–7% of what 19200 baud allows, and the largest frame on
 (`op 0x60`, mostly zeros). A thumbnail JPEG is kilobytes and would appear as an unmistakable
 sustained burst. There is none, in any capture. **Artwork is not on DUET**, full stop.
 
-If the iMID displays artwork at all in this car, it arrives some other way — the obvious
-candidate on the same connector is **GA-Net IEBus** (`A11 GA_BUS-` / `A27`, see
-[../reference/duet-pinout.csv](../reference/duet-pinout.csv)), which is a separate bus entirely
-and has never been probed. Unknown, and out of scope for a DUET bridge either way.
+**Where artwork does come from is open, and the working assumption is that it IS carried on a
+bus.** Two facts pull against each other:
+
+- On a **one-display** car (this one) the iMID is the **USB host**. Honda's pin table gives it
+  connector **B (5P)**: `B1` USB GND, `B2` USB DATA+, `B3` USB DATA-, `B4` **USB VBUS, "Outputs
+  power source for USB device"**, `B5` USB SH. It can pull artwork over iAP itself and draw it
+  locally, with no bus involved at all.
+- But the 2015-16 owner's manual shows the **same artwork tile on the iMID** under "models with
+  touchscreen" as under "models with one display" — and on a touchscreen car the iMID has **no
+  USB port and no DUET**. There, artwork can only have arrived over **GA-Net** (`A11`/`A27`) or
+  **B_CAN** (`A15`/`A31`).
+
+So "only the USB host can display artwork" is **not** a safe inference. Budget, if it is
+bus-carried: GA-Net sustains roughly 250-350 bytes/s, so a small 60x60 tile of about 2 kB needs
+~5-10 s — tight, but not impossible; B_CAN at 125 kbit/s is comfortable. Neither bus has ever
+been probed. See [../reference/ga-net.md](../reference/ga-net.md).
+
+Out of scope for the DUET bridge either way: whatever the path is, it is not DUET.
 
 ## CORRECTION — iPod text IS driven over DUET by the HU — **Verified 2026-11-19**
 
@@ -138,14 +163,24 @@ The first draft of this section said "the iMID does NOT own the iPod source". **
 What the captures prove is only that **the HU transmits iPod-family now-playing text over DUET
 and the iMID renders it**. They say nothing about who hosts the Apple device.
 
-Evidence that the **iMID does** host it, and that the earlier notes were closer to right:
-- the user reports the USB port is wired to the iMID, not to the head unit;
-- the iMID **displays album artwork**, which cannot have come over DUET (59–137 B/s, see above);
+Evidence that the **iMID does** host it — now from Honda, not from inference:
+- the iMID's connector **B (5P)** is a USB port whose `B4 USB VBUS` **outputs** power to the
+  device. That is a host port, stated in the service manual;
+- `A8`/`A9`/`A24`/`A25` (GA AUDIO L/R ±) **output** sound from the iMID to the radio, so the
+  iMID is a player in its own right, not just a screen;
 - the iMID sent **no data at all** on DUET during these captures, only ACKs.
 
-So the metadata most likely reaches the HU over a *different* bus — **GA-Net IEBus** (`A11`/`A27`)
-is the candidate on the same connector, and has never been probed — and the HU then re-broadcasts
-it on DUET as the system's display authority. That architecture fits every observation at once.
+So for an iMID-owned source, the metadata has to reach the head unit over some *other* bus, and
+the head unit then re-broadcasts it on DUET as the system's display authority. **GA-Net
+(`A11`/`A27`) is the only remaining candidate on that connector**, and it has never been probed.
+The ablation does not cover this: it ran with a **CD** playing, so it only proves GA-Net is not
+the path for head-unit-owned sources.
+
+**The test that settles it, and it is cheap:** play from the iMID's **own USB port**, unplug
+GA-Net at `A11`/`A27`, and watch the title through a track change. Survives → the iMID draws its
+own text and the head unit is echoing something it learned elsewhere. Blanks → GA-Net carries
+metadata for iMID-owned sources, and the bus matters more to this project than the CD ablation
+suggested.
 
 ### Consequence for the bridge — viable, with one sharp open risk
 
