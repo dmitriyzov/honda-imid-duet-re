@@ -1264,6 +1264,47 @@ Connector A supplies something real and `A12` (`SCTY_RADIO_SW`, the anti-theft i
 **Until that is settled, the permanent install should assume `DUET_CONT` must be driven the way
 the radio drives it**, not merely tied to ACC.
 
+## What a track change looks like on the wire — **Measured 2026-12-04**
+
+From `ipod track switches.csv` (3 changes) and `ipod track switches 2.csv` (2 changes): iPhone on
+the iMID's **own USB port**, stock head unit, B_CAN disconnected. Both decode at **100% checksum,
+0 bad parity, 0 bad stop bits** — 56 and 47 frames.
+
+The head unit does **not** wait for metadata before touching the display. On every skip it:
+
+1. sends an `op 0x30` status with the **track index already incremented** and **byte 28 = `0x81`**
+   — the "changing" flag. Byte 28 is `0x00` in all 70 other status messages across both captures;
+2. ~23 ms later sends all three text fields **blank** — `46 50 06 01 00 <50|51|52> 02 00` then
+   zeros. These are real messages with the field tag present and empty text, not omissions;
+3. **~3.3 s later** sends the real title, album and artist.
+
+Measured gap from blanking to real text, five for five:
+
+```
+3.36 s   3.44 s   3.25 s   3.42 s   3.33 s
+```
+
+**The track index is provisional.** In `ipod track switches.csv` it stepped 14 → 15 at the instant
+of the skip, then **corrected to 1** when the metadata landed 3.3 s later (that track was "Acid
+Chase", track 1 of a single). The head unit increments its own counter optimistically, blanks the
+text, and reconciles when the answer arrives — the behaviour of something that **issued** the skip
+and is waiting, rather than something that was told a track had changed.
+
+Why blank at all: the iMID has **no invalidation logic**. No timeout, no staleness, no concept of
+expiry. It renders the last string it was handed, indefinitely. Without an explicit clear, the
+previous song's title would sit over the new song's audio for those 3.3 s — and forever, if the
+phone never answered.
+
+**The bridge should copy this**: set the changing flag, blank all three fields, then fill. Writing
+the new title directly leaves the old song on screen for a beat on every skip.
+
+### No artwork anywhere in it
+
+Both captures were walked byte by byte with every byte marked for frame membership. **Zero bytes
+fall outside a known message** in either file. Largest payload 71 bytes; 68.8 and 72.5 B/s
+sustained, about 4% of what 19,200 baud allows. So artwork is not on DUET — and not in some
+unparsed format on DUET either, which is the loophole the earlier CD-traffic argument left open.
+
 ## Undecoded frames
 Seen on the same wire, checksums all clean, payloads stable across captures:
 

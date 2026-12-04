@@ -57,7 +57,7 @@ to chassis before connecting anything anyway.**
 
 ## Why it matters to this project
 
-Two open questions, both of which need this bus probed:
+Two open questions. The first needs the bus probed; the second may not.
 
 1. **How does an iMID-owned source's metadata reach the head unit?** With an iPhone on the
    iMID's own USB port, the *head unit* transmits the iPod-family now-playing text on DUET —
@@ -65,11 +65,17 @@ Two open questions, both of which need this bus probed:
    text has to get to the head unit somehow, and GA-Net is the only path left on that connector.
    The CD ablation does not cover this, because a CD is a head-unit-owned source.
    **Test:** play from the iMID's own USB, unplug GA-Net at `A11`/`A27`, change tracks.
-2. **Where does album artwork come from on a touchscreen car?** The 2015-16 owner's manual shows
-   the same artwork tile on the iMID whether or not the car has a touchscreen — and on a
-   touchscreen car the iMID has no USB port and no DUET. GA-Net or B_CAN, then. A small 60×60
-   tile of about 2 kB would take ~5–10 s over GA-Net: tight, but not impossible. B_CAN at
-   125 kbit/s is comfortable, and is the cheaper thing to check first.
+2. **Where does album artwork come from?** Narrowed hard on 2026-12-04. **DUET is eliminated by
+   measurement** — zero unframed bytes across five iPod track changes — and **B_CAN is eliminated
+   by ablation**: artwork still appeared with B_CAN disconnected, skipping from both the head unit
+   and the phone. What is left is **GA-Net**, or **no bus at all** (the iMID drawing a tile it
+   pulled from the phone over its own USB). On a *touchscreen* car the iMID has neither a USB port
+   nor DUET, so there it would have to be GA-Net — but a 2 kB tile needs ~5–10 s at this bus's
+   rate, which sits awkwardly against the 1–2 s lag observed on a one-display car.
+
+**Ablation does not need the adapter.** Unplugging `A11`/`A27` and watching whether a *new*
+track's art still appears is a connector pull, not a measurement. Build the comparator only if
+that test says GA-Net carries the image and the bytes then need decoding.
 
 ## How to listen to it
 

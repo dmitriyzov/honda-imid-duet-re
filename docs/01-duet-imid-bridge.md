@@ -113,8 +113,8 @@ across every capture, 3–7% of what 19200 baud allows, and the largest frame on
 (`op 0x60`, mostly zeros). A thumbnail JPEG is kilobytes and would appear as an unmistakable
 sustained burst. There is none, in any capture. **Artwork is not on DUET**, full stop.
 
-**Where artwork does come from is open, and the working assumption is that it IS carried on a
-bus.** Two facts pull against each other:
+**Where artwork comes from is narrowing, and two of the three buses are now out.** The starting
+tension was this:
 
 - On a **one-display** car (this one) the iMID is the **USB host**. Honda's pin table gives it
   connector **B (5P)**: `B1` USB GND, `B2` USB DATA+, `B3` USB DATA-, `B4` **USB VBUS, "Outputs
@@ -125,10 +125,38 @@ bus.** Two facts pull against each other:
   USB port and no DUET**. There, artwork can only have arrived over **GA-Net** (`A11`/`A27`) or
   **B_CAN** (`A15`/`A31`).
 
-So "only the USB host can display artwork" is **not** a safe inference. Budget, if it is
-bus-carried: GA-Net sustains roughly 250-350 bytes/s, so a small 60x60 tile of about 2 kB needs
-~5-10 s — tight, but not impossible; B_CAN at 125 kbit/s is comfortable. Neither bus has ever
-been probed. See [../reference/ga-net.md](../reference/ga-net.md).
+So "only the USB host can display artwork" is **not** a safe inference. Two of the three
+candidate buses have since been eliminated by test:
+
+- **DUET — eliminated by measurement (2026-12-04).** `ipod track switches.csv` and
+  `ipod track switches 2.csv` cover an **iPod source across five track changes**, exactly when
+  artwork must transfer. Walking the byte stream and marking frame membership gives **zero bytes
+  outside a known message** in either file. Largest payload 71 B; 68.8 and 72.5 B/s sustained.
+  That rules out artwork arriving in a format this decoder would skip over — which the earlier
+  CD-traffic argument did **not**.
+- **B_CAN — eliminated by ablation.** Those same captures were taken with **B_CAN
+  disconnected**, with skips initiated from both the head unit and the phone. Artwork still
+  appeared.
+
+What is left is **GA-Net** (`A11`/`A27`), or **no bus at all** — the iMID drawing a tile it
+pulled from the phone over its own USB port.
+
+A third measurement bears on it. **Disconnect the DUET pair and the iMID shows nothing
+audio-related whatever** — not stale text, not the old tile, nothing. Reconnect and the previous
+screen returns **instantly, artwork included**, until the next refresh. Two things follow: the
+tile is **cached inside the iMID**, since nothing could have re-sent it that fast; and the audio
+screen is **entirely head-unit-directed**, even though the iMID is the thing playing the music.
+The iMID will not draw a now-playing screen on its own authority — not even for a source it owns
+and already has every byte of.
+
+That is what keeps local rendering alive as the answer: the head unit can own the **screen**
+while the iMID owns the **image**.
+
+**The test that ends this needs no new hardware.** Ablation is not sniffing. Pull GA-Net at
+`A11`/`A27`, play from the iMID's own USB, and skip to a track whose art has not been shown yet.
+Tile still appears → artwork is local and the hunt is over. A comparator front-end is only needed
+*after* that, if the answer turns out to be "GA-Net carries it" and the bytes need decoding. See
+[../reference/ga-net.md](../reference/ga-net.md).
 
 Out of scope for the DUET bridge either way: whatever the path is, it is not DUET.
 

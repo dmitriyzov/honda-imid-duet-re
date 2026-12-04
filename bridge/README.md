@@ -11,7 +11,15 @@ cost is **not** a cost any more. You get an iPod icon and UTF-16 text (accents, 
 Cover art stays out of reach **for this bridge**, because it is not on DUET — measured, not
 assumed. Whether it crosses some *other* bus is open: the 2015-16 owner's manual shows the same
 artwork tile on the iMID in touchscreen cars, where the iMID has no USB port and no DUET at all,
-so there it must arrive over GA-Net or B_CAN. See [../reference/ga-net.md](../reference/ga-net.md).
+so there it must arrive over GA-Net or B_CAN. DUET and B_CAN are both eliminated by test as of
+2026-12-04; see [../reference/ga-net.md](../reference/ga-net.md).
+
+**Copy the head unit's track-change behaviour.** On every skip the real head unit sets the
+"changing" flag (byte 28 = `0x81` in the status message), blanks all three text fields, and only
+**~3.3 s later** sends the real title, album and artist. The iMID has no staleness logic at all,
+so a bridge that writes the new title directly will leave the previous song on screen for a beat
+on every skip. Measured sequence in
+[../reference/duet-nowplaying-protocol.md](../reference/duet-nowplaying-protocol.md).
 
 The **metadata source** is unchanged — patch the head unit so CarPlay's now-playing is emitted
 on the existing external-display path.
