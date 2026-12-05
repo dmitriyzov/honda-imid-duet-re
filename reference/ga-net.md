@@ -9,6 +9,12 @@ GA-Net is the *other* bus on the iMID's connector. It is not the now-playing pat
 but it is the only remaining candidate for two open questions, so it is worth having written
 down before anyone spends money on hardware.
 
+> **Doing the work?** The operational hand-off — turnkey in-car capture steps, the HU-firmware
+> RE state, and the decision tree — is in [`../docs/notes/GA-Net-HANDOFF.txt`](../docs/notes/GA-Net-HANDOFF.txt).
+> This file is the physical layer and prior art it builds on. (Update since this note was
+> written: B_CAN is now **measured** empty of track text, so GA-Net is the now-playing path by
+> elimination, not just a candidate — see the hand-off.)
+
 ## What it is
 
 Honda's **GA-NET II**, carried on **NEC's IEBus** (Inter Equipment Bus): a two-wire

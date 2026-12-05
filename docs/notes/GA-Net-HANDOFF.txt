@@ -1,0 +1,157 @@
+HAND-OFF: reverse-engineer + capture GA-Net now-playing
+=======================================================
+2026-12-05. Operational companion to reference/ga-net.md (physical layer + prior
+art - READ THAT FIRST, do not re-derive it) and to the HU-firmware findings in the
+honda-sasanqua-re repo. This file is the "where we are / what to do next" hub for
+GA-Net across BOTH repos. Confidence is graded MEASURED / INFERRED / OPEN
+throughout - keep it honest, do not collapse the grades.
+
+WHY GA-Net (the one-line problem)
+  The car has a 2015-16 display-audio (CarPlay) HU driving a 2012-14 iMID. The iMID
+  shows no now-playing from the new HU. By elimination the now-playing text is on
+  GA-Net:
+    - B_CAN measured EMPTY of track text (sasanqua BCAN-RESULT-no-text-on-bcan.txt;
+      MEASURED, good multi-node listen-only capture).
+    - The display-audio iMID connector has exactly two data buses, GA-Net + B_CAN,
+      and its DUET pins are marked "not used" (IMID_15 pinout).
+    => GA-Net is the remaining candidate (INFERRED by elimination; not yet a single
+       GA-Net byte observed on THIS car).
+  Good news: the 2012-14 DUET iMID ALSO has the GA-Net pins (A11/A27), so it can be
+  the GA-Net slave, and for CD/iPod/USB the HU may already be emitting text at it on
+  GA-Net - a bridge could then be read-GA-Net -> write-DUET with NO firmware patch.
+
+TWO TRACKS (independent; either can go first)
+  TRACK A - CAPTURE the live bus in the car  (cheap, definitive; recommended next).
+  TRACK B - FIRMWARE RE of how the HU builds GA-Net (in sasanqua; partly blocked).
+
+==================================================================================
+TRACK A - IN-CAR GA-Net CAPTURE  (turnkey)
+==================================================================================
+WHY IN THE CAR (not the bench): IEBus is a polled master/slave bus. The HU (master)
+  generally will NOT stream now-playing frames until a slave enumerates/acks. On a
+  bare bench with nothing answering you capture polling at best. So: in the car,
+  with an iMID connected as the slave. Your existing 2012-14 DUET iMID has A11/A27
+  and serves as that slave - you do NOT need the newer iMID to make the HU talk.
+
+PINS (iMID 32P connector A - same on every iMID variant):
+  A11  GA_BUS-  (PNK)
+  A27  GA_BUS+  (BLU)
+  A12  SH_GA_BUS (shield)
+  METER A11 and A27 to chassis BEFORE connecting anything. Confirm a low-voltage
+  signal pair (see ga-net.md: logic 1 <=20 mV diff, logic 0 >=120 mV diff).
+
+INSTRUMENT (cheapest first; see ga-net.md "How to listen"):
+  1. Saleae in ANALOG mode on A11/A27 (NOT digital - the digital threshold is >1 V
+     and will read a flat line). Difference the two channels in software. ~20 mV/
+     count makes a 120 mV swing ~6 counts: good enough for a first look at whether
+     the bus is ALIVE and correlated with playback, marginal for clean decode.
+  2. If marginal: an LM339 or LM393 comparator across the pair, threshold ~70 mV,
+     TTL out into ONE logic-analyzer digital channel. (LM393 = a ~$1 dual-comparator
+     chip; it squares the tiny differential swing into clean digital edges. This is
+     the IEBus-community front end. Do NOT substitute an RS-485 receiver - its
+     ~200 mV threshold sits above the 120 mV logic-0 level.) Build this only if (1)
+     is too noisy.
+  3. Proper silicon if you go further: Renesas HA12240 IEBus transceiver.
+  Sample rate: bits are ~162 us, so 1 MS/s is already luxurious.
+
+PROCEDURE (crib method - same as what cracked DUET and was tried on B_CAN):
+  1. Key to ACC/ON, HU connected to the car harness, DUET iMID connected (the GA-Net
+     slave). Play a source that EMITS text with KNOWN titles - a CD with titles you
+     know is best (repeatable), iPod/USB secondary. NOT CarPlay (emits no track
+     metadata - see crv-duet-metadata-source-gap / BCAN notes).
+  2. Probe A11/A27, capture >=30 s.
+  3. CHANGE TRACK mid-capture. The bytes that change on the track boundary are the
+     now-playing payload (the crib). Repeat with a 2nd known title to confirm.
+  4. Decode framing with the published IEBus/AVC-LAN tooling (ga-net.md prior art):
+     AVCLAN-Mockingboard ships a Wireshark IEBus dissector; flux242 has a sniffer.
+     The link layer (addresses, control, length, per-byte ACK) is SOLVED - only
+     Honda's MESSAGE CATALOG is unpublished, and that is what the crib recovers.
+  WHAT "YES" LOOKS LIKE: differential activity on the pair that tracks playback;
+     a frame whose payload changes at each track change and contains your known
+     title (try ASCII, then the firmware's source-code mapping below).
+  WHAT "NO" LOOKS LIKE: only periodic polling, no payload that tracks the track ->
+     enumeration may not have happened (try the newer iMID as slave), or revisit the
+     elimination (the iMID may pull some data over its own USB - see ga-net.md Q1/Q2).
+
+FIRMWARE CROSS-REFERENCE to line the capture up against (from sasanqua RE):
+  The HU sub-CPU shapes now-playing as compact 3-byte commands {code, data, group}
+  (decoded in sasanqua FUN_0003a03c). Source -> code map seen: 0x22=iPod, 0x23=BTA,
+  0x34=CarPlay (GADISP meter source codes); group byte mostly 0x07, some 0x06/0x01.
+  Expect the on-wire GA-Net payload to carry these or a close relative. Matching the
+  captured bytes to this structure is the fastest route to the field layout.
+
+==================================================================================
+TRACK B - FIRMWARE RE (honda-sasanqua-re repo; resume state)
+==================================================================================
+AUTHORITATIVE STATE: honda-sasanqua-re/docs/notes/SubCPU-DisplayTask-0x1d-which-wire
+  .txt (see ROUND 1/2/3). Also GaNet-MiconMsgLib-and-BusAgnostic.txt (main-CPU side).
+  Short version of what is MEASURED:
+   - Main-CPU WinCE is bus-agnostic; all now-playing is a Resona notify to RN_GADISP
+     (part 0x36) on the V850 sub-CPU, which alone picks + drives the iMID wire.
+   - Sub-CPU UART HAL (FUN_0008c346) fully decoded: 4 async UARTs (A0 8N1, A1 8E1-or
+     -8N1, A2 8E1-fast, A3 8N1) + 2 CSIB clocked-serial links (@0xFFFFFD90/FDB0).
+   - UARTA1 = the only slow-8E1 (DUET-format, 19200 8E1) channel, BUT it is DEAD CODE
+     in this build (no caller passes channel 7; A1 regs written only in the unreached
+     case). So the DUET capability exists in the shared driver but this variant never
+     turns it on / wires it out. "Revive DUET" = firmware patch + unknown pin, a long
+     thread, NOT a config flip. (callt in this image is pure compiler prolog/epilog
+     glue, not dispatch - corrected in ROUND 3.)
+   - GA-Net = IEBus, NOT any UARTA. It is a non-UART path: the CSIB links + framed
+     engine (0xa5xxx, length-prefixed + op-0xb ACK readback) or bit-bang helpers
+     (FUN_0008dcca/dd28/dd5c). CAVEAT: Honda GA-Net HUs often use an EXTERNAL IEBus
+     controller chip over a serial link, so the bit-level framing may live in that
+     chip, not in this image.
+
+HOW TO RUN THE GHIDRA RE (reproducible; scripts now committed):
+  Image (NOT in any repo): ~/Documents/CR-V Radio/firmware/analysis/MEF_sections/
+    SYS_INF_subcpu.bin  loaded as V850:LE:32:default, VA = file offset + 0x14d00.
+  Project: ~/Documents/CR-V Radio/firmware/GhidraProjects/crv-bcan (program
+    SYS_INF_subcpu.bin). Ghidra 12.1.3 in ~/Downloads + Temurin JDK 25.
+  Scripts: honda-sasanqua-re/tools/ghidra/ (committed). Invoke headless:
+    export JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home
+    ~/Downloads/ghidra_12.1.3_PUBLIC/support/analyzeHeadless \
+      "<firmware>/GhidraProjects" crv-bcan -process SYS_INF_subcpu.bin -noanalysis \
+      -scriptPath "<firmware>/GhidraScripts" -postScript <Script>.java <out> [args]
+    Key scripts: DecompAt(out,addrs) DisasmRange(out,start,end) Callers(out,addrs)
+      SfrByFunc(out) ChannelScan(out,halEntryAddr) CalltSolve(out). See tools/ghidra/
+      README.md. NOTE: most functions are callt THUNKS - decompile the real body.
+
+THE WALL + how to break it IF you pursue Track B:
+  Climbing from any physical driver to its driving task dead-ends in RTOS dispatch
+  (function-pointer / mailbox; single thunk callers). To bind "display task 0x1d ->
+  physical GA-Net driver" you must reconstruct the RTOS task/mailbox table (task id
+  -> task-body fn -> its driver + channel). This is a real sub-project and may still
+  bottom out at "sends bytes to an external IEBus chip." A real capture (Track A)
+  short-circuits all of this by showing the actual wire, so do Track A first.
+
+==================================================================================
+DECISION TREE
+==================================================================================
+  Capture shows now-playing frames on GA-Net:
+    -> decode format (crib + IEBus dissector), map to the 3-byte {code,data,group}
+       artifact -> build the bridge: read GA-Net, write DUET to the installed iMID.
+       For CD/iPod/USB this may need NO firmware patch. (CarPlay still emits no
+       metadata -> that remains the firmware-patch enhancement, separate problem.)
+  Capture shows GA-Net silent / only polling:
+    -> try the newer (display-audio) iMID as the slave to force enumeration;
+       if still nothing, revisit the elimination (iMID-USB path; see ga-net.md Q1/Q2)
+       and reconsider Track B.
+
+REPO DECISION (why no separate GA-Net repo)
+  GA-Net is two halves of the two existing repos, not its own thing:
+   - bus-level (physical layer, capture rig, decode, frame format, THIS handoff) =
+     honda-imid-duet-re  (already owns reference/ga-net.md + the DUET sister protocol
+     + the bridge/).
+   - firmware-side (how the HU builds/drives GA-Net) = honda-sasanqua-re.
+  A third repo would fragment the story and duplicate LICENSE/LEGAL/README overhead.
+  Keep the two; cross-link. This file + ga-net.md are the GA-Net entry points.
+
+CROSS-LINKS
+  reference/ga-net.md                         (physical layer, pins, prior art, tools)
+  docs/01-duet-imid-bridge.md                 (bridge design; DUET sister protocol)
+  reference/duet-nowplaying-protocol.md       (the DUET format the bridge writes)
+  ../honda-sasanqua-re/docs/notes/SubCPU-DisplayTask-0x1d-which-wire.txt  (HU firmware)
+  ../honda-sasanqua-re/docs/notes/GaNet-MiconMsgLib-and-BusAgnostic.txt
+  ../honda-sasanqua-re/tools/ghidra/          (the RE scripts)
+  memories: crv-ganet-is-the-text-bus, crv-ga-net, crv-duet-decoded,
+            crv-duet-metadata-source-gap
