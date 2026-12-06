@@ -32,6 +32,13 @@ An index by what you're trying to do, not by what we happened to look at.
    wire colours, roles.
 2. [notes/DUET-Bench-Bringup-Checklist.txt](notes/DUET-Bench-Bringup-Checklist.txt) — bench
    power pins, voltage safety (DUET_CONT is static ~12 V — don't feed it to a 5 V analyzer).
+3. **Capturing GA-Net instead?** That is a different bus with a different rig, and a plain
+   logic analyzer sees *nothing* on it. Start at
+   [notes/GA-Net-HANDOFF.txt](notes/GA-Net-HANDOFF.txt) for the turnkey procedure, with
+   [../reference/ga-net.md](../reference/ga-net.md) for the pins, the front end and the frame
+   format, then decode with [../tools/iebus/](../tools/iebus/). This is the **live task** on
+   the display-audio car: GA-Net is where now-playing has to be, by elimination, and not one
+   byte of it has been captured yet.
 
 ## "I want to understand the hardware"
 

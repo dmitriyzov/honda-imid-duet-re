@@ -1,10 +1,28 @@
 HAND-OFF: reverse-engineer + capture GA-Net now-playing
 =======================================================
-2026-12-05. Operational companion to reference/ga-net.md (physical layer + prior
-art - READ THAT FIRST, do not re-derive it) and to the HU-firmware findings in the
-honda-sasanqua-re repo. This file is the "where we are / what to do next" hub for
-GA-Net across BOTH repos. Confidence is graded MEASURED / INFERRED / OPEN
-throughout - keep it honest, do not collapse the grades.
+2026-12-05. Operational companion to reference/ga-net.md (physical layer + frame
+format + prior art - READ THAT FIRST, do not re-derive it) and to the HU-firmware
+findings in the honda-sasanqua-re repo. This file is the "where we are / what to do
+next" hub for GA-Net across BOTH repos. Confidence is graded MEASURED / INFERRED /
+OPEN throughout - keep it honest, do not collapse the grades.
+
+ADDED LATER THE SAME DAY (so a resuming reader knows what is new):
+  * The LINK LAYER IS NOW WRITTEN DOWN, read out of the uPD6708 datasheet rather
+    than inferred: bit cell, frame fields, parity, ACK polarity, control codes.
+    reference/ga-net.md -> "The frame, bit by bit". Do not re-derive it either.
+  * A DECODER EXISTS: tools/iebus/iebus_decode.py (+ iebus_synth.py to validate it
+    on the bench). Step 4 of the procedure below is no longer a hand-wave. Decoding
+    is tested end to end against synthetic mode-0 captures, and tested NOT to
+    hallucinate frames out of this project's non-IEBus DUET captures. It has never
+    seen real GA-Net, because nobody has captured any yet.
+  * The timing contradiction in the old notes is RESOLVED, not papered over: mode 0
+    is ~163 us/bit AND "approx 3.9 Kbps", because that kbit/s figure is the PAYLOAD
+    rate at maximum frame size. Both numbers were right. See ga-net.md.
+  * Track B's "maybe an external IEBus chip" caveat is now a concrete, cheap test
+    (read the markings on the HU board) with a real consequence either way. See
+    TRACK B.
+  * STILL TRUE AND STILL THE POINT: not one GA-Net byte has been observed on this
+    car. Everything below Track A is preparation, and Track A is unblocked.
 
 WHY GA-Net (the one-line problem)
   The car has a 2015-16 display-audio (CarPlay) HU driving a 2012-14 iMID. The iMID
@@ -52,7 +70,12 @@ INSTRUMENT (cheapest first; see ga-net.md "How to listen"):
      ~200 mV threshold sits above the 120 mV logic-0 level.) Build this only if (1)
      is too noisy.
   3. Proper silicon if you go further: Renesas HA12240 IEBus transceiver.
-  Sample rate: bits are ~162 us, so 1 MS/s is already luxurious.
+  Sample rate: U is ~54 us (bit ~163 us), so 50 kS/s already gives ~2700 samples per
+  period. For a DIGITAL/comparator capture 1 MS/s is harmless. For an ANALOG capture
+  it is actively bad: Saleae analog export writes one CSV ROW PER SAMPLE (not per
+  transition), so 1 MS/s x 2 ch x 30 s is a multi-GB file containing nothing extra.
+  CAPTURE ANALOG AT 50-200 kS/s. (The decoder streams, so a huge file still works -
+  just do not make one.)
 
 PROCEDURE (crib method - same as what cracked DUET and was tried on B_CAN):
   1. Key to ACC/ON, HU connected to the car harness, DUET iMID connected (the GA-Net
@@ -62,10 +85,37 @@ PROCEDURE (crib method - same as what cracked DUET and was tried on B_CAN):
   2. Probe A11/A27, capture >=30 s.
   3. CHANGE TRACK mid-capture. The bytes that change on the track boundary are the
      now-playing payload (the crib). Repeat with a 2nd known title to confirm.
-  4. Decode framing with the published IEBus/AVC-LAN tooling (ga-net.md prior art):
-     AVCLAN-Mockingboard ships a Wireshark IEBus dissector; flux242 has a sniffer.
-     The link layer (addresses, control, length, per-byte ACK) is SOLVED - only
-     Honda's MESSAGE CATALOG is unpublished, and that is what the crib recovers.
+  4. Decode it with tools/iebus/ IN THIS REPO (new 2026-12-05; no Wireshark, no
+     external deps, stdlib only):
+        python3 -I tools/iebus/iebus_decode.py capture.csv --stats   # did it slice?
+        python3 -I tools/iebus/iebus_decode.py capture.csv --crib    # find the crib
+     It eats either an ANALOG two-column export (differences the pair, Schmitt at the
+     datasheet's 20/120 mV) or a one-column COMPARATOR export, auto-detects probe
+     polarity, and SELF-CALIBRATES the bit period from the pulse-width histogram
+     instead of trusting a constant. --crib groups frames by (bcast, master, slave,
+     control) and brackets the payload bytes that moved between consecutive frames in
+     a group - i.e. it does step 3's job for you.
+     RUN --stats FIRST, ALWAYS. It prints the implied bit period against all three
+     IEBus modes and the parity pass rate. Mode 0 should land within a few percent of
+     163 us/bit with nearly every parity bit good. A poor mode match or a low parity
+     rate means THE SLICING IS WRONG, not that the car is broken - fix it with --unit
+     / --hi / --lo, or go build the comparator, before you believe one byte.
+     VALIDATE THE PIPELINE ON THE BENCH FIRST, so you do not burn the car trip:
+        python3 -I tools/iebus/iebus_synth.py --selftest        # round-trips frames
+        python3 -I tools/iebus/iebus_synth.py --demo demo.csv   # known-good capture
+     then decode demo.csv and confirm you get the frames its header names.
+     The link layer (bit cell, addresses, control, length, per-byte ACK, parity) is
+     SOLVED and is now WRITTEN DOWN, read straight out of the uPD6708 datasheet, in
+     reference/ga-net.md -> "The frame, bit by bit". Only Honda's MESSAGE CATALOG is
+     unpublished, and that is what the crib recovers.
+     Four conventions that silently corrupt a decode if you get them backwards, all
+     handled by the tool but worth knowing when reading raw bits:
+       - the broadcast bit is 0 FOR broadcast, 1 for ordinary;
+       - the acknowledge bit is INVERTED: A=0 is ACK, A=1 is NAK;
+       - message length 0x00 means 256 BYTES, not zero (there is no zero encoding);
+       - logic 1 is the QUIET bus, so an idle bus reads as a run of 1s.
+     External prior art still useful for cross-checking (ga-net.md): the
+     AVCLAN-Mockingboard Wireshark IEBus dissector and flux242's sniffer.
   WHAT "YES" LOOKS LIKE: differential activity on the pair that tracks playback;
      a frame whose payload changes at each track change and contains your known
      title (try ASCII, then the firmware's source-code mapping below).
@@ -101,6 +151,42 @@ AUTHORITATIVE STATE: honda-sasanqua-re/docs/notes/SubCPU-DisplayTask-0x1d-which-
      (FUN_0008dcca/dd28/dd5c). CAVEAT: Honda GA-Net HUs often use an EXTERNAL IEBus
      controller chip over a serial link, so the bit-level framing may live in that
      chip, not in this image.
+
+   - THE CAVEAT IS NOW A CONCRETE LEAD (2026-12-05, from the uPD6708 datasheet).
+     The uPD6708 is not a transceiver, it is a PROTOCOL CONTROLLER: framing, parity,
+     ACKs and arbitration all happen in hardware, and the host MCU drives it over a
+     THREE-LINE CLOCKED SERIAL (SCK, SO, SI), MSB FIRST, writing a command register
+     + a 4-BYTE transmit FIFO and reading a 20-BYTE receive FIFO, with an IRQ line.
+     That is a shape match for what the sub-CPU RE already found: the GA-Net
+     candidates there are the CSIB CLOCKED-SERIAL blocks (ch1 @0xFFFFFD90,
+     ch2/3 @0xFFFFFDB0) - NOT a UART - and the 0xa5xxx framed engine on CSIB ch2
+     does length-prefixed TX with an op-0xb ACK readback, which is what talking to
+     this chip looks like. Host command codes to hunt for as 4-bit fields / byte
+     constants in that engine:
+        0000 INIT   (set own address + condition code)
+        0001 SETSA  (set slave address to talk to)
+        0010 MREQ1  (master request: params are broadcast+control bits, then the
+                     data byte COUNT, then the first TWO data bytes)
+        0011 MREQ2  (continue as master - how a >4-byte message is fed through the
+                     4-byte FIFO, so expect MREQ1 then repeated MREQ2)
+        0100 ABORT  0101 SETSD (slave data)  0110 GETSTA  0111 SETREV
+     A SETSA immediately followed by MREQ1 whose 2nd parameter byte is 0xF or 0xE
+     (write data / write command) is the signature of a now-playing transmission.
+     CONFIRM THE PART FIRST, CHEAPLY: this is a BOARD-LEVEL question, not a firmware
+     one. Open the display-audio HU and read the markings near the GA-Net connector
+     pins (D1/D7 on the 12P connector D). A uPD6708 / HA12240 / any 16-pin NEC part
+     on those traces settles it in one minute. StockRadio-Hardware-IDs.txt is the
+     precedent for this kind of chip inventory (but it covers the SCREENLESS radio,
+     not this HU).
+     WHAT THIS MEANS FOR TRACK B, AND IT IS THE IMPORTANT PART: if the HU uses a
+     uPD6708-class controller then THE IEBUS BIT FRAMING IS NOT IN THE FIRMWARE
+     IMAGE AT ALL - it is in that chip. No amount of static RE will yield bit
+     timings or the wire format, because the firmware only ever says "write these
+     command bytes to a serial port". Static RE could still recover the MESSAGE
+     CATALOG (the payload bytes handed to MREQ1/MREQ2), which is the part we
+     actually want - but it CANNOT confirm the wire format, and Track A gets the
+     catalog faster anyway. This strengthens "do Track A first", it does not
+     replace it.
 
 HOW TO RUN THE GHIDRA RE (reproducible; scripts now committed):
   Image (NOT in any repo): ~/Documents/CR-V Radio/firmware/analysis/MEF_sections/
@@ -147,7 +233,9 @@ REPO DECISION (why no separate GA-Net repo)
   Keep the two; cross-link. This file + ga-net.md are the GA-Net entry points.
 
 CROSS-LINKS
-  reference/ga-net.md                         (physical layer, pins, prior art, tools)
+  reference/ga-net.md                         (physical layer, pins, FRAME FORMAT, prior art)
+  tools/iebus/iebus_decode.py                 (capture -> frames; --stats, --crib)
+  tools/iebus/iebus_synth.py                  (--selftest, --demo: validate on the bench)
   docs/01-duet-imid-bridge.md                 (bridge design; DUET sister protocol)
   reference/duet-nowplaying-protocol.md       (the DUET format the bridge writes)
   ../honda-sasanqua-re/docs/notes/SubCPU-DisplayTask-0x1d-which-wire.txt  (HU firmware)

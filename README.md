@@ -54,7 +54,9 @@ other there.
 docs/        the findings, written to be read
 docs/notes/  raw research, dated, less polished
 reference/   machine-readable tables (CSV) + the protocol spec
-tools/       original scripts (duet/duet_decode.py decodes a Saleae capture)
+tools/duet/  original scripts for the DUET link (duet_decode.py decodes a Saleae capture)
+tools/iebus/ the same for GA-Net/IEBus: iebus_decode.py (--crib finds the now-playing
+             payload across a track change), iebus_synth.py (--selftest, --demo)
 ```
 
 ## Licence

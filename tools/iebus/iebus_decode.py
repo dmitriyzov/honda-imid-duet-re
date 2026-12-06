@@ -1,0 +1,664 @@
+#!/usr/bin/env python3
+"""
+Decode a Saleae CSV capture of a Honda GA-Net II (NEC IEBus) pair into frames.
+
+Companion to ../duet/duet_decode.py, for the *other* iMID bus. Spec and pin numbers:
+../../reference/ga-net.md ; capture procedure: ../../docs/notes/GA-Net-HANDOFF.txt .
+
+PHYSICAL LAYER (all MEASURED from the NEC/Renesas uPD6708 datasheet, not guessed)
+  Differential pair, wired-AND, multi-master, half-duplex. Honda/Acura use **mode 0**.
+      logic "1"  =  BUS+ minus BUS-  <=  20 mV   ("low level",  the idle state)
+      logic "0"  =  BUS+ minus BUS-  >= 120 mV   ("high level")
+  Note the inversion: logic 1 is the *quiet* bus. A wired-AND bus idles at logic 1, so
+  "nothing happening" decodes as a run of 1s, and a frame is a burst of 0-activity.
+
+BIT CELL (datasheet Fig. 2-4) -- three periods, in this order:
+      preparation period   low   (logic "1" level)
+      synchronous period   high  (logic "0" level)
+      data period          high => the bit is 0 ;  low => the bit is 1
+  The sync and data periods are about the same length, so with U = one period:
+      bit 0 :  low U, then high 2U   (sync + data both high)
+      bit 1 :  low U, then high U    (data falls back low)
+  So EVERY bit begins with a rising edge, and **the width of the high pulse is the bit**:
+  wide = 0, narrow = 1. That is the whole decode. The bus is self-clocking (the
+  datasheet calls it "bit-by-bit synchronization"), which is why this decoder does not
+  need a baud constant the way the DUET UART decoder does.
+
+  The datasheet gives NO microsecond table for the three periods -- Fig. 2-4 is marked
+  "(Concept)" and the text says the period lengths "depend on the type of transfer bit,
+  and on whether the unit is the master unit or the slave unit". So this decoder
+  SELF-CALIBRATES: it histograms the high-pulse widths, splits them into the narrow and
+  wide clusters, and derives U from the data. Run with --stats to see that it worked.
+
+  The timings that ARE authoritative come from Fig. 2-1 (fx = 12 MHz):
+      mode 0 : ~7330 us for the 45 header..length bits, ~1590 us per data byte
+      mode 1 : ~2090 us                                 ~410 us
+      mode 2 : ~1590 us                                 ~300 us
+  45 bits / 7330 us and 10 bits / 1590 us both give **~160 us per bit in mode 0**, i.e.
+  U ~= 54 us. This is the number borkedlabs measured on a real Honda bus, and it does
+  NOT contradict the datasheet's "approx. 3.9 Kbps" for mode 0: that 3.9 Kbps is the
+  *payload* rate with a maximum-size frame (16 data bytes = 128 bits in
+  7330 + 16*1590 us = 32.8 ms => 3.9 kbit/s), overhead already subtracted.
+
+FRAME ("communication frame", datasheet Fig. 2-1), every field MSB first:
+      start bit        1     a long low; the only low longer than one bit cell
+      broadcast bit    1     0 = broadcast, 1 = ordinary   (yes, 0 means broadcast)
+      master address  12  +P                    <- no acknowledge bit on this field
+      slave address   12  +P +A
+      control field    4  +P +A
+      message length   8  +P +A                 <- 0x00 means 256, not 0
+      data byte        8  +P +A   x N
+  P = even parity over that field's bits (parity bit is 1 when the field has an odd
+      number of 1s, so field+parity always has an even number of 1s).
+  A = acknowledge, and it is INVERTED: **A=0 is ACK, A=1 is NAK**.
+  In broadcast communication the acknowledge bits are not driven. Whether the slot is
+  absent from the wire or merely undriven is ambiguous in the datasheet (Fig. 2-1's
+  Remark says the value "is ignored", the Header text says it "is not returned"), so
+  this decoder parses a broadcast frame BOTH ways and keeps whichever parses with
+  fewer parity errors. --ack-mode forces one or the other.
+  Message length counts the whole message; if it exceeds the mode's maximum per frame
+  (16 bytes in mode 0) the message continues in further frames and the length field of
+  the later frames counts the bytes still to come.
+
+CONTROL FIELD (datasheet Table 2-3). Bit 3 is the direction: 1 = master writes to
+  slave, 0 = master reads from slave. 0x1/0x2/0x8/0x9/0xC/0xD are undefined and get no
+  acknowledge. The two you expect to carry now-playing text are 0xE (writes command)
+  and 0xF (writes data) -- most likely 0xF.
+
+WHAT THIS TOOL IS FOR. Honda's *message catalog* on top of IEBus is unpublished; only
+the link layer above is documented. So the point of a capture is the crib: decode
+frames across a track change and look for the payload that changes with the track.
+Use --crib for that; it groups frames by (broadcast, master, slave, control) and marks
+which payload bytes moved between consecutive frames in a group.
+
+INPUT. Saleae CSV, either flavour; the format is auto-detected.
+  * ANALOG export (two columns, volts) -- the straight-off-the-pair capture. Give
+    --plus/--minus, or let it pick the two most active analog columns. It differences
+    them in software and applies the datasheet's 20 mV / 120 mV levels as a Schmitt
+    trigger. 20 mV is only ~1 LSB on a Saleae analog input, so treat an analog decode
+    as indicative and confirm anything load-bearing with the comparator front end.
+  * DIGITAL export (0/1 columns) -- what you get from the LM393 comparator front end
+    described in ga-net.md. Polarity is auto-detected (the bus idles at logic 1, so
+    the level that occupies most of the capture is taken as the idle/low level);
+    --invert overrides.
+  Sample rate: U is ~54 us in mode 0, so 50-200 kS/s is plenty and 1 MS/s only makes
+  the CSV huge. This reader streams, so a multi-GB file still decodes in flat memory,
+  but do not create one needlessly.
+
+Usage:
+  python3 -I iebus_decode.py <capture.csv>                  # decode and print frames
+  python3 -I iebus_decode.py <capture.csv> --crib           # group payloads for a crib
+  python3 -I iebus_decode.py <capture.csv> --stats          # calibration + bus health
+  python3 -I iebus_decode.py <capture.csv> --plus 'GA+' --minus 'GA-'
+  python3 -I iebus_decode.py <capture.csv> --bits           # raw bit/pulse dump
+Options:
+  --plus/--minus COL   analog channel by header name or 0-based index
+  --ch COL             single pre-squared channel (digital / comparator capture)
+  --invert             flip the squared signal
+  --hi V / --lo V      override the 0.120 / 0.020 V Schmitt levels (analog only)
+  --unit US            force the period U in microseconds instead of self-calibrating
+  --mode N             0/1/2, only used for the per-frame data-byte cap (default 0)
+  --ack-mode M         auto (default) | always | never
+  --max N              stop after N frames
+"""
+import csv, sys, statistics
+
+# Datasheet levels, in volts: logic 0 (high) >= 120 mV, logic 1 (low) <= 20 mV.
+HI_V, LO_V = 0.120, 0.020
+MODE_MAX_BYTES = {0: 16, 1: 32, 2: 128}
+# Fig. 2-1 header..length transfer time / 45 bits, and data byte / 10 bits.
+MODE_BIT_US = {0: 7330.0 / 45, 1: 2090.0 / 45, 2: 1590.0 / 45}
+
+CONTROL = {
+    0x0: "read slave status (SSR)",
+    0x1: "undefined",
+    0x2: "undefined",
+    0x3: "read and lock data",
+    0x4: "read lock address (low 8)",
+    0x5: "read lock address (high 4)",
+    0x6: "read and unlock slave status",
+    0x7: "read data",
+    0x8: "undefined",
+    0x9: "undefined",
+    0xA: "write and lock command",
+    0xB: "write and lock data",
+    0xC: "undefined",
+    0xD: "undefined",
+    0xE: "write command",
+    0xF: "write data",
+}
+
+
+# ---------------------------------------------------------------- CSV ingest
+
+def sniff(path):
+    """Return (header, is_analog). Analog if any non-first cell is not 0/1."""
+    with open(path, newline="") as f:
+        r = csv.reader(f)
+        header = [h.strip() for h in next(r)]
+        analog = False
+        for i, row in enumerate(r):
+            if i >= 200:
+                break
+            for cell in row[1:]:
+                c = cell.strip()
+                if c and c not in ("0", "1"):
+                    analog = True
+                    break
+            if analog:
+                break
+    return header, analog
+
+
+def pick_columns(path, header, analog, want_plus, want_minus, want_ch):
+    """Resolve requested columns, or choose by activity over a leading sample."""
+    def resolve(spec):
+        if spec is None:
+            return None
+        s = str(spec).strip()
+        if s.isdigit():
+            # A bare integer is a 0-based *data* column; column 0 of the CSV is Time.
+            c = int(s) + 1
+            if c >= len(header):
+                sys.exit("column %s is past the end of %s" % (s, header))
+            return c
+        low = [h.lower() for h in header]
+        if s.lower() in low:
+            return low.index(s.lower())
+        for i, h in enumerate(low):
+            if s.lower() in h:
+                return i
+        sys.exit("no column matching %r in %s" % (spec, header))
+
+    if want_ch is not None:
+        return [resolve(want_ch)], None
+    p, m = resolve(want_plus), resolve(want_minus)
+    if p is not None and m is not None:
+        return [p, m], None
+    # Measure activity on every data column over the first chunk of the file.
+    ncol = len(header)
+    acc = [[] for _ in range(ncol)]
+    with open(path, newline="") as f:
+        r = csv.reader(f)
+        next(r)
+        for i, row in enumerate(r):
+            if i >= 20000 or len(row) < ncol:
+                break
+            for c in range(1, ncol):
+                try:
+                    acc[c].append(float(row[c]))
+                except ValueError:
+                    pass
+    def spread(c):
+        v = acc[c]
+        if len(v) < 2:
+            return 0.0
+        return (statistics.pstdev(v) if analog else
+                sum(1 for i in range(1, len(v)) if v[i] != v[i - 1]))
+    ranked = sorted(range(1, ncol), key=spread, reverse=True)
+    if analog:
+        if p is None and m is None:
+            if len(ranked) < 2 or spread(ranked[1]) <= 0:
+                sys.exit("could not find two active analog columns; pass --plus/--minus")
+            p, m = ranked[0], ranked[1]
+        elif m is None:
+            m = next(c for c in ranked if c != p)
+        else:
+            p = next(c for c in ranked if c != m)
+        return [p, m], None
+    return [ranked[0]], None
+
+
+def squared_runs(path, cols, analog, invert, hi_v, lo_v):
+    """Stream the CSV and yield (level, t_start, width) runs of the squared signal.
+
+    Analog: diff = plus - minus, Schmitt triggered at the datasheet levels.
+    Digital: the column as-is. In both cases level 1 == IEBus logic "0" (bus active
+    high / driven), level 0 == IEBus logic "1" (quiet bus), which is what the bit
+    decoder below expects.
+    """
+    runs = []
+    lvl = None
+    t0 = None
+    tprev = None
+    sign = 1
+
+    if analog:
+        # Decide the sign of the pair from a leading sample: if the activity is mostly
+        # negative, the probes are swapped. Cheap and self-documenting.
+        pos = neg = 0.0
+        with open(path, newline="") as f:
+            r = csv.reader(f)
+            next(r)
+            for i, row in enumerate(r):
+                if i >= 20000:
+                    break
+                try:
+                    d = float(row[cols[0]]) - float(row[cols[1]])
+                except (ValueError, IndexError):
+                    continue
+                pos = max(pos, d)
+                neg = min(neg, d)
+        if -neg > pos:
+            sign = -1
+
+    with open(path, newline="") as f:
+        r = csv.reader(f)
+        next(r)
+        for row in r:
+            try:
+                t = float(row[0])
+                if analog:
+                    v = sign * (float(row[cols[0]]) - float(row[cols[1]]))
+                    if lvl is None:
+                        cur = 1 if v >= hi_v else 0
+                    elif lvl == 0:
+                        cur = 1 if v >= hi_v else 0
+                    else:
+                        cur = 0 if v <= lo_v else 1
+                else:
+                    cur = 1 if float(row[cols[0]]) >= 0.5 else 0
+            except (ValueError, IndexError):
+                continue
+            if invert:
+                cur ^= 1
+            if lvl is None:
+                lvl, t0 = cur, t
+            elif cur != lvl:
+                runs.append((lvl, t0, t - t0))
+                lvl, t0 = cur, t
+            tprev = t
+    if lvl is not None and tprev is not None and tprev > t0:
+        runs.append((lvl, t0, tprev - t0))
+    return runs, sign
+
+
+def autopolarity(runs):
+    """A wired-AND bus idles quiet, so whichever level holds most of the capture is
+    the idle (logic "1") level and must map to 0. Returns possibly-flipped runs."""
+    t1 = sum(w for l, _, w in runs if l == 1)
+    t0 = sum(w for l, _, w in runs if l == 0)
+    if t1 > t0:
+        return [(l ^ 1, s, w) for l, s, w in runs], True
+    return runs, False
+
+
+# ------------------------------------------------------------- calibration
+
+def calibrate(runs, forced_unit_us=None):
+    """Derive U (one bit period third) from the high-pulse width histogram.
+
+    Narrow highs are sync-only (bit 1, ~1U), wide highs are sync+data (bit 0, ~2U).
+    1-D 2-means on the high widths; U is taken from the narrow cluster centre.
+    """
+    highs = sorted(w for l, _, w in runs if l == 1)
+    if len(highs) < 20:
+        return None
+    if forced_unit_us:
+        u = forced_unit_us / 1e6
+        return {"unit": u, "split": 1.5 * u, "narrow": u, "wide": 2 * u,
+                "n": len(highs), "forced": True}
+    lo, hi = highs[len(highs) // 10], highs[-len(highs) // 10 - 1]
+    a, b = lo, hi
+    if b <= a:
+        return None
+    for _ in range(60):
+        mid = (a + b) / 2.0
+        la = [w for w in highs if w <= mid]
+        lb = [w for w in highs if w > mid]
+        if not la or not lb:
+            break
+        na, nb = statistics.median(la), statistics.median(lb)
+        if abs(na - a) < 1e-12 and abs(nb - b) < 1e-12:
+            break
+        a, b = na, nb
+    # Narrow cluster ~1U, wide ~2U; reconcile the two estimates.
+    u = (a + b / 2.0) / 2.0
+    return {"unit": u, "split": (a + b) / 2.0, "narrow": a, "wide": b,
+            "n": len(highs), "forced": False}
+
+
+# ------------------------------------------------------------- bit decoding
+
+def frames_of_bits(runs, cal, start_mult=2.6, gap_mult=2.6):
+    """Split the capture at long lows and turn each burst into a bit list.
+
+    A logic-1 bit's low time is data+next-prep ~= 2U, so any low longer than ~2.6U is
+    either the start bit or the idle between frames. Both are frame boundaries; the
+    first rising edge after one begins the broadcast bit.
+    """
+    u = cal["unit"]
+    split = cal["split"]
+    bursts = []
+    cur = None
+    for lvl, t, w in runs:
+        if lvl == 0:
+            if w > gap_mult * u:
+                if cur:
+                    bursts.append(cur)
+                cur = []
+            continue
+        if cur is None:
+            continue  # highs before the first recognised boundary
+        cur.append((t, 0 if w > split else 1, w))
+    if cur:
+        bursts.append(cur)
+    out = []
+    for b in bursts:
+        if len(b) >= 16:
+            out.append({"t": b[0][0], "bits": [x[1] for x in b],
+                        "widths": [x[2] for x in b]})
+    return out
+
+
+def take(bits, i, n):
+    if i + n > len(bits):
+        return None, i
+    v = 0
+    for k in range(n):
+        v = (v << 1) | bits[i + k]
+    return v, i + n
+
+
+def even_parity_ok(value, nbits, parity):
+    ones = bin(value).count("1") + parity
+    return ones % 2 == 0
+
+
+def parse_frame(bits, mode, with_acks):
+    """Parse one bit list per Fig. 2-1. Returns a dict with per-field parity/ack."""
+    i = 0
+    f = {"errors": [], "parity_bad": 0, "naks": 0, "with_acks": with_acks}
+
+    bcast, i = take(bits, i, 1)
+    if bcast is None:
+        return None
+    f["broadcast"] = (bcast == 0)   # 0 = broadcast, 1 = ordinary
+
+    def field(name, nbits, has_ack):
+        nonlocal i
+        v, i = take(bits, i, nbits)
+        if v is None:
+            f["errors"].append("truncated in %s" % name)
+            return None
+        p, i = take(bits, i, 1)
+        if p is None:
+            f["errors"].append("truncated at %s parity" % name)
+            return None
+        if not even_parity_ok(v, nbits, p):
+            f["parity_bad"] += 1
+            f.setdefault("parity_fail", []).append(name)
+        if has_ack:
+            a, i = take(bits, i, 1)
+            if a is None:
+                f["errors"].append("truncated at %s ack" % name)
+                return None
+            # A=0 is ACK, A=1 is NAK.
+            if a == 1:
+                f["naks"] += 1
+                f.setdefault("nak", []).append(name)
+        return v
+
+    f["master"] = field("master", 12, False)          # never has an ack
+    if f["master"] is None:
+        return f
+    f["slave"] = field("slave", 12, with_acks)
+    if f["slave"] is None:
+        return f
+    f["control"] = field("control", 4, with_acks)
+    if f["control"] is None:
+        return f
+    f["length"] = field("length", 8, with_acks)
+    if f["length"] is None:
+        return f
+    nominal = 256 if f["length"] == 0 else f["length"]
+    f["length_nominal"] = nominal
+    cap = MODE_MAX_BYTES.get(mode, 16)
+    want = min(nominal, cap)
+    f["continues"] = nominal > cap
+    data = []
+    for k in range(want):
+        v = field("data[%d]" % k, 8, with_acks)
+        if v is None:
+            break
+        data.append(v)
+    f["data"] = data
+    f["short"] = len(data) < want
+    f["bits_used"] = i
+    f["bits_total"] = len(bits)
+    return f
+
+
+def parse_best(bits, mode, ack_mode):
+    """Broadcast ack slots are ambiguous in the datasheet, so try both and score."""
+    if ack_mode == "always":
+        return parse_frame(bits, mode, True)
+    if ack_mode == "never":
+        return parse_frame(bits, mode, False)
+    a = parse_frame(bits, mode, True)
+    if a is None:
+        return None
+    if not a.get("broadcast"):
+        return a
+    b = parse_frame(bits, mode, False)
+    if b is None:
+        return a
+    def score(f):
+        return (f["parity_bad"] + 4 * len(f["errors"]) +
+                (0 if f.get("data") else 2) + (1 if f.get("short") else 0))
+    return b if score(b) < score(a) else a
+
+
+# ------------------------------------------------------------------ output
+
+def ascii_of(data):
+    return "".join(chr(b) if 32 <= b < 127 else "." for b in data)
+
+
+def hexs(data):
+    return " ".join("%02x" % b for b in data)
+
+
+def describe(f):
+    ctl = f.get("control")
+    bits = []
+    if f.get("broadcast"):
+        bits.append("BCAST" + ("/general" if f.get("slave") == 0xFFF else "/group"))
+    if f.get("parity_bad"):
+        bits.append("PARITY x%d(%s)" % (f["parity_bad"], ",".join(f.get("parity_fail", []))))
+    if f.get("naks"):
+        bits.append("NAK(%s)" % ",".join(f.get("nak", [])))
+    if f.get("continues"):
+        bits.append("CONTINUES")
+    if f.get("short"):
+        bits.append("SHORT")
+    if f.get("errors"):
+        bits.append(";".join(f["errors"]))
+    if not f.get("with_acks"):
+        bits.append("no-ack-slots")
+    tag = ("  [" + ", ".join(bits) + "]") if bits else ""
+    return "%-28s" % ("%X %s" % (ctl, CONTROL.get(ctl, "?")) if ctl is not None else "ctl?") + tag
+
+
+def print_frames(frames, limit):
+    print("%-12s %-5s %-5s %-28s %-4s %s" %
+          ("time[s]", "mstr", "slav", "control", "len", "data"))
+    for f in frames[:limit]:
+        if f.get("master") is None:
+            continue
+        print("%-12.6f %03x   %03x   %s %-4s %s | %s" % (
+            f["t"], f["master"], f["slave"] if f.get("slave") is not None else 0xFFF,
+            describe(f), f.get("length_nominal", "?"),
+            hexs(f.get("data", [])), ascii_of(f.get("data", []))))
+
+
+def print_crib(frames):
+    """Group by (bcast, master, slave, control) and show what moves between frames.
+
+    The group whose payload changes exactly at your track change is the now-playing
+    message. Bytes that differ from the previous frame in the same group are
+    bracketed.
+    """
+    groups = {}
+    for f in frames:
+        if f.get("master") is None or not f.get("data"):
+            continue
+        k = (f.get("broadcast"), f["master"], f.get("slave"), f.get("control"))
+        groups.setdefault(k, []).append(f)
+    print("%d message group(s) by (bcast, master, slave, control)\n" % len(groups))
+    order = sorted(groups.items(), key=lambda kv: -len(kv[1]))
+    for (bc, m, s, c), fs in order:
+        payloads = [bytes(f["data"]) for f in fs]
+        changing = len(set(payloads)) > 1
+        print("=" * 78)
+        print("master %03x -> slave %03x  control %X (%s)%s" %
+              (m, s if s is not None else 0xFFF, c, CONTROL.get(c, "?"),
+               "  BROADCAST" if bc else ""))
+        print("  %d frame(s), %d distinct payload(s)  -> %s" %
+              (len(fs), len(set(payloads)),
+               "VARIES (crib candidate)" if changing else "static"))
+        prev = None
+        shown = 0
+        for f in fs:
+            d = bytes(f["data"])
+            if prev is not None and d == prev:
+                continue
+            cells = []
+            for idx, b in enumerate(d):
+                if prev is not None and idx < len(prev) and prev[idx] != b:
+                    cells.append("[%02x]" % b)
+                else:
+                    cells.append(" %02x " % b)
+            print("  %-11.6f len=%-4s %s" % (f["t"], f.get("length_nominal", "?"),
+                                             "".join(cells)))
+            print("  %-11s %-8s %s" % ("", "", "  " + ascii_of(d)))
+            prev = d
+            shown += 1
+            if shown >= 40:
+                print("  ... (%d more frames in this group)" % (len(fs) - shown))
+                break
+        print()
+
+
+def print_stats(runs, cal, frames, flipped, sign, analog):
+    tot = sum(w for _, _, w in runs)
+    print("capture       %.3f s, %d level runs" % (tot, len(runs)))
+    if analog:
+        print("pair sign     %s (probes %s)" %
+              ("+" if sign > 0 else "-",
+               "as labelled" if sign > 0 else "swapped -- decoded inverted"))
+    print("polarity      %s" % ("flipped to idle-low" if flipped else "idle already low"))
+    if not cal:
+        print("calibration   FAILED: too few high pulses to histogram.")
+        print("              If the bus looks dead, re-read ga-net.md: a Saleae DIGITAL")
+        print("              input cannot see this bus at all (threshold > 1 V vs a")
+        print("              120 mV swing). Analog mode or a comparator is mandatory.")
+        return
+    u = cal["unit"]
+    print("calibration   U = %.1f us %s  (narrow %.1f us, wide %.1f us, split %.1f us, n=%d)"
+          % (u * 1e6, "(forced)" if cal["forced"] else "(self-calibrated)",
+             cal["narrow"] * 1e6, cal["wide"] * 1e6, cal["split"] * 1e6, cal["n"]))
+    bit_us = 3 * u * 1e6
+    best = min(MODE_BIT_US, key=lambda m: abs(MODE_BIT_US[m] - bit_us))
+    poor = abs(MODE_BIT_US[best] - bit_us) > 0.35 * MODE_BIT_US[best]
+    print("implied bit   %.1f us  => closest to IEBus mode %d (%.1f us/bit)%s"
+          % (bit_us, best, MODE_BIT_US[best],
+             "  <- expected for Honda/Acura" if best == 0 and not poor else ""))
+    if poor:
+        print("              WARNING: that is a poor match to any mode. Suspect noise,")
+        print("                       a wrong threshold, or that this is not IEBus.")
+    ok = [f for f in frames if f.get("master") is not None and not f["errors"]]
+    clean = [f for f in ok if not f["parity_bad"]]
+    print("frames        %d burst(s), %d parsed, %d with every parity bit good (%.0f%%)"
+          % (len(frames), len(ok), len(clean),
+             100.0 * len(clean) / len(ok) if ok else 0.0))
+    if ok and len(clean) < 0.8 * len(ok):
+        print("              A low parity rate means the bit slicing is off, not that")
+        print("              the car is broken. Try --unit, --hi/--lo, or the comparator.")
+    masters = {}
+    for f in ok:
+        masters[f["master"]] = masters.get(f["master"], 0) + 1
+    if masters:
+        print("masters seen  " + ", ".join("%03x x%d" % (k, v) for k, v in
+                                           sorted(masters.items(), key=lambda kv: -kv[1])))
+
+
+# -------------------------------------------------------------------- main
+
+def main(argv):
+    if len(argv) < 2:
+        print(__doc__)
+        return 2
+    path = argv[1]
+    opt = {"--plus": None, "--minus": None, "--ch": None, "--hi": None, "--lo": None,
+           "--unit": None, "--mode": "0", "--ack-mode": "auto", "--max": "200"}
+    flags = set()
+    i = 2
+    while i < len(argv):
+        a = argv[i]
+        if a in opt:
+            if i + 1 >= len(argv):
+                sys.exit("%s needs a value" % a)
+            opt[a] = argv[i + 1]
+            i += 2
+        elif a in ("--crib", "--stats", "--bits", "--invert"):
+            flags.add(a)
+            i += 1
+        else:
+            sys.exit("unknown option %r" % a)
+
+    hi_v = float(opt["--hi"]) if opt["--hi"] else HI_V
+    lo_v = float(opt["--lo"]) if opt["--lo"] else LO_V
+    mode = int(opt["--mode"])
+    limit = int(opt["--max"])
+
+    header, analog = sniff(path)
+    cols, _ = pick_columns(path, header, analog, opt["--plus"], opt["--minus"], opt["--ch"])
+    if analog and opt["--ch"] is None and len(cols) < 2:
+        sys.exit("analog capture needs two columns; pass --plus and --minus")
+    kind = "analog" if analog and opt["--ch"] is None else "digital/comparator"
+    print("# %s : %s capture, columns %s" %
+          (path, kind, ", ".join(header[c] for c in cols)))
+    if analog and opt["--ch"] is None:
+        print("# differencing %s - %s, Schmitt at %.0f mV / %.0f mV (datasheet levels)"
+              % (header[cols[0]], header[cols[1]], hi_v * 1000, lo_v * 1000))
+
+    runs, sign = squared_runs(path, cols, analog and opt["--ch"] is None,
+                              "--invert" in flags, hi_v, lo_v)
+    if len(runs) < 10:
+        print("# only %d level transitions -- the bus looks idle or unseen." % len(runs))
+        print("# Saleae DIGITAL inputs cannot see IEBus (>1 V threshold vs 120 mV swing).")
+        return 1
+    runs, flipped = autopolarity(runs)
+    cal = calibrate(runs, float(opt["--unit"]) if opt["--unit"] else None)
+    if not cal:
+        print_stats(runs, cal, [], flipped, sign, analog)
+        return 1
+    bursts = frames_of_bits(runs, cal)
+    frames = []
+    for b in bursts:
+        f = parse_best(b["bits"], mode, opt["--ack-mode"])
+        if f:
+            f["t"] = b["t"]
+            f["widths"] = b["widths"]
+            frames.append(f)
+
+    if "--bits" in flags:
+        for b in bursts[:limit]:
+            print("%.6f  %3d bits  %s" % (b["t"], len(b["bits"]),
+                                          "".join(str(x) for x in b["bits"])))
+        return 0
+    if "--stats" in flags:
+        print_stats(runs, cal, frames, flipped, sign, analog)
+        return 0
+    if "--crib" in flags:
+        print_crib(frames)
+        return 0
+    print_frames(frames, limit)
+    if len(frames) > limit:
+        print("... %d more frames (--max to raise the cap)" % (len(frames) - limit))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

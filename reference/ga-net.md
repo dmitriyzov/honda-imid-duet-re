@@ -1,19 +1,30 @@
 # GA-Net — what it is, what it can carry, and how to listen to it
 
-Research note, 2026-11-27. **Nothing here has been probed on the car yet.** Everything below is
-either from Honda's own service-manual pin descriptions, from the published NEC part GA-Net is
-built on, or from community reverse-engineering of the same bus in other Honda and Acura cars.
+Research note, 2026-11-27; protocol section added 2026-12-05 from the datasheet.
+**Nothing here has been probed on the car yet** — not one GA-Net byte has been observed on this
+vehicle. Everything below is from Honda's own service-manual pin descriptions, from the published
+NEC part GA-Net is built on, or from community reverse-engineering of the same bus in other Honda
+and Acura cars, and each claim says which.
 
-GA-Net is the *other* bus on the iMID's connector. It is not the now-playing path on this car —
-[`../docs/01-duet-imid-bridge.md`](../docs/01-duet-imid-bridge.md) settles that by ablation —
-but it is the only remaining candidate for two open questions, so it is worth having written
-down before anyone spends money on hardware.
+GA-Net is the *other* bus on the iMID's connector, and on this car it is **where the now-playing
+text has to be**, by elimination: B_CAN is measured empty of track text, and the display-audio
+iMID connector carries only those two data buses. That is an inference, not a measurement — see
+[`../docs/notes/GA-Net-HANDOFF.txt`](../docs/notes/GA-Net-HANDOFF.txt) for exactly how strong it
+is and what would overturn it.
 
 > **Doing the work?** The operational hand-off — turnkey in-car capture steps, the HU-firmware
 > RE state, and the decision tree — is in [`../docs/notes/GA-Net-HANDOFF.txt`](../docs/notes/GA-Net-HANDOFF.txt).
-> This file is the physical layer and prior art it builds on. (Update since this note was
-> written: B_CAN is now **measured** empty of track text, so GA-Net is the now-playing path by
-> elimination, not just a candidate — see the hand-off.)
+> This file is the physical layer, the frame format and the prior art it builds on.
+>
+> Earlier revisions of this file said GA-Net was *not* the now-playing path, citing the DUET
+> ablation in [`../docs/01-duet-imid-bridge.md`](../docs/01-duet-imid-bridge.md). That ablation
+> stands where it was run: on the **stock screenless head unit**, with a **CD** playing, pulling
+> `GA_BUS±` left the titles working. So it rules GA-Net out for a *head-unit-owned source on a
+> head unit that has a DUET cable* — and that is all. It says nothing about the **display-audio**
+> head unit now in the car, which has no DUET wire to carry text in the first place.
+>
+> Note that this is a **configuration** split, not a model year: DUET tracks whether the head
+> unit has its own screen, not when the car was built. See the variant table in that same file.
 
 ## What it is
 
@@ -28,10 +39,26 @@ Acura and Honda use **mode 0**:
 | Bit rate | ~3.9–4.1 kbit/s | ~17–18 kbit/s | ~26–27 kbit/s |
 | Max data bytes per frame | **16** | 32 | 128 |
 
-A frame carries a broadcast bit, a 12-bit master address, a 12-bit slave address, a control
-field, a length byte, parity, and an acknowledge bit after each byte. So the **~490 bytes/second**
-the raw bit rate implies is a ceiling nobody reaches; **250–350 bytes/second sustained** is the
-realistic figure.
+Those kbit/s figures are **payload** rates measured with a maximum-size frame, not raw bit
+rates — the datasheet's own note reads "actual transfer speed when the maximum number of bytes
+is transferred". So 3.9 kbit/s already has the per-frame overhead subtracted, and it comes to
+**~490 bytes/second as the absolute best case**.
+
+The overhead not scaling matters more than the headline number. A mode-0 frame costs
+**~7330 µs** for its 45 header/address/control/length bits *whatever* the payload, then
+~1590 µs per data byte (datasheet Fig. 2-1). So throughput collapses on small frames:
+
+| Payload | Frame time | Effective rate |
+|---|---|---|
+| 1 byte | 8.9 ms | ~112 B/s |
+| 3 bytes | 12.1 ms | ~248 B/s |
+| 9 bytes | 21.6 ms | ~416 B/s |
+| 16 bytes (mode-0 max) | 32.8 ms | ~488 B/s |
+
+Practical consequence: anything sending now-playing text here wants to fill 16-byte frames, and
+a chatty one-message-per-frame design would get a quarter of the bus. Worth remembering when
+matching a capture against the head unit's 3-byte `{code, data, group}` display protocol — those
+are far more likely packed several to a frame than sent one per frame.
 
 **GA-Net is slower than DUET.** DUET's 19,200 baud 8E1 gives a 1,745 B/s ceiling, and the link
 is measured at 59–137 B/s in actual use. This is the single most counter-intuitive fact in this
@@ -83,6 +110,112 @@ Two open questions. The first needs the bus probed; the second may not.
 track's art still appears is a connector pull, not a measurement. Build the comparator only if
 that test says GA-Net carries the image and the bytes then need decoding.
 
+## The frame, bit by bit
+
+All of this is from the µPD6708 datasheet (sections 2.3–2.5), so it is specification, not
+reverse engineering. Honda's *message catalog* on top of it is still unpublished — that is the
+only part a capture has to recover.
+
+### The bit cell
+
+Each bit is three periods, and the bus is **self-clocking** ("bit-by-bit synchronization"), so
+a decoder needs no baud constant:
+
+| Period | Level | |
+|---|---|---|
+| preparation | low (logic 1) | every bit starts here |
+| synchronous | high (logic 0) | |
+| data | **high ⇒ the bit is 0, low ⇒ the bit is 1** | |
+
+Since the sync and data periods are about equal, writing `U` for one period:
+
+- **bit 0** — low `U`, then high `2U` (sync and data both high)
+- **bit 1** — low `U`, then high `U`, then low `U` again
+
+So every bit begins with a rising edge and **the width of the high pulse is the bit value**:
+wide = 0, narrow = 1. That is the entire decode.
+
+Note the inversion that trips people up: **logic 1 is the quiet bus.** A wired-AND bus idles at
+logic 1, so an idle bus decodes as a run of 1s and a frame is a burst of 0-activity.
+
+The datasheet gives **no microsecond table** for the three periods — its Figure 2-4 is marked
+"(Concept)" and the text says the lengths depend on the bit type and on whether the master or
+the slave is driving. What *is* specified is whole-frame timing (Fig. 2-1, fx = 12 MHz): mode 0
+takes ~7330 µs for the 45 header-through-length bits and ~1590 µs per data byte. Both divide out
+to **~163 µs per bit, so U ≈ 54 µs** — which is what borkedlabs measured on a real Honda
+bus. That measurement and the datasheet's "approx. 3.9 Kbps" never disagreed; see the throughput
+table above for why. For mode 1 it is ~46 µs/bit and for mode 2 ~35 µs/bit, so a capture's bit
+period alone identifies the mode.
+
+### The frame
+
+Fields in transmission order, every one of them **MSB first**:
+
+| Field | Bits | Parity | Ack |
+|---|---|---|---|
+| start bit | 1 | — | — |
+| broadcast bit | 1 | — | — |
+| master address | 12 | ✓ | **none** |
+| slave address | 12 | ✓ | ✓ |
+| control field | 4 | ✓ | ✓ |
+| message length | 8 | ✓ | ✓ |
+| data byte × N | 8 | ✓ | ✓ |
+
+Four details that will silently corrupt a decode if you get them backwards:
+
+1. **The broadcast bit is 0 for broadcast**, 1 for ordinary communication. Within a broadcast,
+   slave address `FFF` is a general broadcast and anything else is a group broadcast.
+2. **The acknowledge bit is inverted: `A=0` is ACK, `A=1` is NAK.**
+3. **Parity is even** — the parity bit is 1 when its field holds an odd number of 1s, so field
+   plus parity always has an even number of 1s.
+4. **Message length `0x00` means 256 bytes**, not zero (Table 2-2). There is *no* encoding for
+   an empty data field. If the length exceeds the mode's per-frame maximum the message continues
+   in further frames, and the later frames' length fields count the bytes still to come.
+
+The master address field has no acknowledge bit because that field *is* the arbitration: every
+master compares what it put on the wire against what the wired-AND bus actually shows, and drops
+out on a mismatch, so the **lowest** master address wins. In broadcast communication the
+acknowledge bits are not driven at all — though the datasheet is ambiguous about whether the bit
+*slot* disappears from the wire or merely goes undriven, which is why the decoder in
+[`../tools/iebus/`](../tools/iebus/) tries it both ways and keeps whichever parses clean.
+
+### The control field
+
+Bit 3 is the direction: **1 = master writes to slave, 0 = master reads from slave** (Table 2-3).
+
+| | | | |
+|---|---|---|---|
+| `0` read slave status | `4` read lock address (low 8) | `8` *undefined* | `C` *undefined* |
+| `1` *undefined* | `5` read lock address (high 4) | `9` *undefined* | `D` *undefined* |
+| `2` *undefined* | `6` read + unlock slave status | `A` write + lock command | `E` **write command** |
+| `3` read + lock data | `7` read data | `B` write + lock data | `F` **write data** |
+
+An undefined code gets no acknowledge. Now-playing text should arrive as `F` (write data), or
+possibly `E` (write command).
+
+### How the head unit talks to the bus — and why this matters for the firmware RE
+
+The µPD6708 is not a transceiver, it is a protocol controller: it does the framing, parity,
+acknowledges and arbitration in hardware, and the host microcontroller reaches it over a
+**three-line clocked serial interface (SCK, SO, SI), MSB first**, writing commands into a
+command register plus a 4-byte transmit FIFO and reading a 20-byte receive FIFO.
+
+That is a *shape* match for what the head unit's sub-CPU firmware shows — the GA-Net candidates
+there are the **CSIB clocked-serial blocks**, not any UART, and a length-prefixed framed engine
+with an acknowledge readback sits on one of them. Treat that as **suggestive, not established**:
+a clocked serial link with length-prefixed framing describes plenty of chips, and nobody has yet
+read the part number off the board. It does tell you what to grep for, though. The host command
+codes: `INIT` 0000, `SETSA` 0001 (set slave address), `MREQ1`
+0010, `MREQ2` 0011 (master request — the parameter bytes are broadcast+control bits, then the
+byte count, then the first two data bytes), `ABORT` 0100, `SETSD` 0101 (set slave data),
+`GETSTA` 0110, `SETREV` 0111.
+
+The consequence for reverse engineering is the thing to keep hold of: **if the head unit uses a
+µPD6708-class controller, the IEBus bit framing is not in the firmware image at all** — it is in
+that chip. The firmware would only ever show "write these command bytes to a serial port", so no
+amount of static analysis will produce bit timings, and the message catalog has to come off the
+wire. See `../docs/notes/GA-Net-HANDOFF.txt` (Track B) for where that search stands.
+
 ## How to listen to it
 
 **A logic analyzer on the bare pair will show you nothing.** IEBus signalling is differential
@@ -104,17 +237,48 @@ What actually works, cheapest first:
 4. **Do not use a plain RS-485 receiver** (MAX485, SN65HVD11). Their ±200 mV threshold sits
    *above* the 120 mV logic-0 level.
 
-Sample rate is a non-issue: bits are around **162 µs**, so 1 MS/s is already luxurious.
+Sample rate is a non-issue: `U` is around **54 µs**, so even 50 kS/s gives ~2700 samples per
+period. For a *digital* capture 1 MS/s is harmless. For an *analog* capture it is actively bad —
+Saleae analog exports one CSV row per sample rather than one per transition, so 1 MS/s on two
+channels for 30 s is a multi-gigabyte file holding nothing extra. **Capture analog at 50–200
+kS/s.**
 
-Differencing two Saleae *analog* channels in software is tempting and roughly 20 mV per count,
-which makes a 120 mV swing about six counts. Too marginal to trust for a first look.
+Differencing two Saleae *analog* channels in software is roughly 20 mV per count, which makes a
+120 mV swing about six counts. That is enough to answer the question worth asking first — *is
+this bus alive, and does its traffic track playback?* — and too marginal to trust for a decode
+you intend to build on. Treat an analog pass as reconnaissance and build the comparator before
+believing any byte.
+
+### Decoding what you captured
+
+`../tools/iebus/iebus_decode.py` decodes either flavour of capture into frames: give it a
+two-column analog export (it differences the pair and applies the 20 mV / 120 mV levels as a
+Schmitt trigger) or a one-column digital export from the comparator. It self-calibrates `U` from
+the pulse-width histogram rather than trusting a constant, auto-detects probe polarity, and
+reports the implied bit period against all three modes, so `--stats` tells you whether the slicing
+worked before you read a single byte. `--crib` is the one that does the real work: it groups
+frames by (broadcast, master, slave, control) and marks the payload bytes that moved between
+consecutive frames in a group, which is how a track change gives up the now-playing message.
+
+`../tools/iebus/iebus_synth.py` builds synthetic mode-0 captures. `--selftest` round-trips known
+frames through the decoder; `--demo out.csv` writes a known-good file, so you can prove your
+whole capture-and-decode pipeline works on the bench instead of discovering it is broken in the
+car. Both tools are stdlib-only.
+
+Two sanity checks the decoder gives you for free. A **non**-IEBus signal reports an implied bit
+period that matches no mode, with a loud warning and no frames — verified against this project's
+DUET UART captures, which produce zero parsed frames rather than plausible garbage. And a real
+mode-0 bus should land within a few percent of 163 µs/bit with nearly every parity bit good; a
+low parity rate means the bit slicing is off, not that the car is broken.
 
 ## Prior art
 
 The link layer is solved and tooled. Honda's *message catalog* is not published anywhere.
 
 - [NEC/Renesas µPD6708 datasheet](https://www.renesas.com/en/document/dst/upd6708-data-sheet) —
-  the bus itself: modes, bit rates, frame format.
+  the bus itself: modes, bit rates, frame format, control codes, and the host-side command set.
+  **This is the source for "The frame, bit by bit" above**, which was read out of it directly
+  rather than inferred; sections 2.3–2.5 for the wire, 5.1–5.2 for the host interface.
 - [AVCLAN-Mockingboard](https://github.com/halleysfifthinc/AVCLAN-Mockingboard) — emulates a CD
   changer on Toyota's AVC-LAN, which is IEBus too. **Ships a Wireshark IEBus dissector.**
 - [flux242's AVC-LAN/IEBus sniffer](http://flux242.blogspot.com/2007/09/avclan-iebus-sniffer-and-device.html)
@@ -124,7 +288,9 @@ The link layer is solved and tooled. Honda's *message catalog* is not published 
 - [Reversing the Acura/Honda CD changer protocol](https://www.eevblog.com/forum/projects/reversing-acurahonda-cd-changer-protocol/)
   — decoded master/slave addresses, control bits and payloads.
 - [Honda navi replacement over IEBus](https://borkedlabs.com/blog/2014/05-29-honda-navi-replacement-iebus/)
-  — measured roughly 162 µs per bit on a Honda bus.
+  — measured roughly 162 µs per bit on a Honda bus, and derived it by dividing frame duration by
+  bit count while noting there seemed to be no clear specification. The datasheet's Fig. 2-1
+  independently gives the same ~163 µs, so this figure is now corroborated, not just plausible.
 
 Nobody has published a now-playing or artwork message set. That part would be from scratch —
 but unlike DUET, the framing and bit coding arrive already solved.
