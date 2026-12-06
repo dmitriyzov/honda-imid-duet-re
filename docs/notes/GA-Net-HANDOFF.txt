@@ -51,12 +51,16 @@ WHY IN THE CAR (not the bench): IEBus is a polled master/slave bus. The HU (mast
   with an iMID connected as the slave. Your existing 2012-14 DUET iMID has A11/A27
   and serves as that slave - you do NOT need the newer iMID to make the HU talk.
 
-PINS (iMID 32P connector A - same on every iMID variant):
-  A11  GA_BUS-  (PNK)
-  A27  GA_BUS+  (BLU)
-  A12  SH_GA_BUS (shield)
-  METER A11 and A27 to chassis BEFORE connecting anything. Confirm a low-voltage
-  signal pair (see ga-net.md: logic 1 <=20 mV diff, logic 0 >=120 mV diff).
+PINS -- PROBE THE HU SIDE. The owner works the HEAD-UNIT plugs (closer/easier);
+the iMID (A32 plug) is tucked away. On the 2015-16 display-audio HU, GA-Net is the
+12-pin connector D, referenced BY SIGNAL NAME:
+  GA BUS+    = D7
+  GA BUS-    = D1
+  SH GA BUS  = D2  (shield)    (also D8 GA SYS ON, D12 GA+B, D6 GA GND)
+  METER GA BUS+ (D7) and GA BUS- (D1) to chassis BEFORE connecting anything. Confirm
+  a low-voltage signal pair (see ga-net.md: logic 1 <=20 mV diff, logic 0 >=120 mV).
+  (Same signals at the iMID end if ever needed there: GA BUS- = A11, GA BUS+ = A27,
+  shield = A12 -- but probe the HU D-connector, not the iMID.)
 
 INSTRUMENT -- READ THIS BEFORE BUYING OR WIRING ANYTHING.
   !! THE ANALYZER ON HAND CANNOT DO STEP 1 OF THE OLD ADVICE. It is an FX2 /
@@ -68,7 +72,7 @@ INSTRUMENT -- READ THIS BEFORE BUYING OR WIRING ANYTHING.
      path below is documented for completeness and for anyone reading with different
      hardware - it is NOT the route here.
   Order of attack for THIS rig (cheapest first):
-  1. DMM, FREE, DO THIS FIRST. A11 and A27 to chassis at ACC. Confirms the pins are
+  1. DMM, FREE, DO THIS FIRST. GA BUS+ (D7) and GA BUS- (D1) to chassis at ACC. Confirms the pins are
      the right ones and alive (not stuck at 0 V or 12 V), and gives you the
      COMMON-MODE voltage, which both later steps need and which is currently
      UNKNOWN. If it falls outside 0-3.3 V the ESP32 front end needs a divider.
@@ -97,7 +101,7 @@ INSTRUMENT -- READ THIS BEFORE BUYING OR WIRING ANYTHING.
      off-the-shelf GA-Net/IEBus sniffer exists; the only prior art is a 2007 PIC
      AVC-LAN sniffer using an LM393 as the bus receiver.
   FOR COMPLETENESS, the analog path if you ever have a genuine analog-capable
-  analyzer: ANALOG mode on A11/A27, difference the two channels in software
+  analyzer: ANALOG mode on GA BUS+ (D7) / GA BUS- (D1), difference the two channels in software
   (iebus_decode.py does it, Schmitt at the datasheet's 20/120 mV). ~20 mV/count
   makes a 120 mV swing ~6 counts: good enough to answer "is the bus alive and does
   it track playback", marginal for a decode you intend to build on.
@@ -113,7 +117,7 @@ PROCEDURE (crib method - same as what cracked DUET and was tried on B_CAN):
      slave). Play a source that EMITS text with KNOWN titles - a CD with titles you
      know is best (repeatable), iPod/USB secondary. NOT CarPlay (emits no track
      metadata - see crv-duet-metadata-source-gap / BCAN notes).
-  2. Probe A11/A27, capture >=30 s.
+  2. Probe GA BUS+ (D7) / GA BUS- (D1) on the HU connector, capture >=30 s.
   3. CHANGE TRACK mid-capture. The bytes that change on the track boundary are the
      now-playing payload (the crib). Repeat with a 2nd known title to confirm.
   4. Decode it with tools/iebus/ IN THIS REPO (new 2026-12-05; no Wireshark, no
