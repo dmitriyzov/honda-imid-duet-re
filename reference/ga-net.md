@@ -249,11 +249,21 @@ this bus alive, and does its traffic track playback?* — and too marginal to tr
 you intend to build on. Treat an analog pass as reconnaissance and build the comparator before
 believing any byte.
 
+> **This project's own analyzer cannot do that**, so do not plan around it. It is an FX2 /
+> Logic-1 **clone: digital only, no analog channels at any price**, fixed ~1.4–1.5 V threshold —
+> which against a 120 mV swing reads a flat line. Genuine Saleae Logic 4/8/Pro have analog;
+> clones never do. The comparator is therefore step one here, not a fallback, and the hand-off's
+> INSTRUMENT section has the real order: **DMM → ESP32 + LM393 + trimpot (~$15) → scope only if
+> stuck.** The ESP32 needs that comparator regardless, because its 3.3 V CMOS inputs are every
+> bit as blind to 120 mV as the analyzer is.
+
 ### Decoding what you captured
 
-`../tools/iebus/iebus_decode.py` decodes either flavour of capture into frames: give it a
-two-column analog export (it differences the pair and applies the 20 mV / 120 mV levels as a
-Schmitt trigger) or a one-column digital export from the comparator. It self-calibrates `U` from
+`../tools/iebus/iebus_decode.py` decodes any of three capture shapes into frames: a two-column
+**analog** export (it differences the pair and applies the 20 mV / 120 mV levels as a Schmitt
+trigger), a one-column **digital** export from the comparator, or — with `--pulses` — a
+`duration_us,level` **pulse list**, which is what an **ESP32's RMT** peripheral produces and so
+the expected path on this project's rig. It self-calibrates `U` from
 the pulse-width histogram rather than trusting a constant, auto-detects probe polarity, and
 reports the implied bit period against all three modes, so `--stats` tells you whether the slicing
 worked before you read a single byte. `--crib` is the one that does the real work: it groups

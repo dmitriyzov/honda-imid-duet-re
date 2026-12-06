@@ -58,18 +58,49 @@ PINS (iMID 32P connector A - same on every iMID variant):
   METER A11 and A27 to chassis BEFORE connecting anything. Confirm a low-voltage
   signal pair (see ga-net.md: logic 1 <=20 mV diff, logic 0 >=120 mV diff).
 
-INSTRUMENT (cheapest first; see ga-net.md "How to listen"):
-  1. Saleae in ANALOG mode on A11/A27 (NOT digital - the digital threshold is >1 V
-     and will read a flat line). Difference the two channels in software. ~20 mV/
-     count makes a 120 mV swing ~6 counts: good enough for a first look at whether
-     the bus is ALIVE and correlated with playback, marginal for clean decode.
-  2. If marginal: an LM339 or LM393 comparator across the pair, threshold ~70 mV,
-     TTL out into ONE logic-analyzer digital channel. (LM393 = a ~$1 dual-comparator
-     chip; it squares the tiny differential swing into clean digital edges. This is
-     the IEBus-community front end. Do NOT substitute an RS-485 receiver - its
-     ~200 mV threshold sits above the 120 mV logic-0 level.) Build this only if (1)
-     is too noisy.
-  3. Proper silicon if you go further: Renesas HA12240 IEBus transceiver.
+INSTRUMENT -- READ THIS BEFORE BUYING OR WIRING ANYTHING.
+  !! THE ANALYZER ON HAND CANNOT DO STEP 1 OF THE OLD ADVICE. It is an FX2 /
+     Saleae-Logic-1 CLONE: DIGITAL ONLY, no analog channels at any price, fixed
+     ~1.4-1.5 V threshold (established by measurement during the B_CAN work). A
+     >1 V threshold against a 120 mV swing reads a FLAT LINE. Genuine Saleae Logic
+     4/8/Pro have analog; clones never do. The RPi3 (3.3 V CMOS GPIO, no usable ADC)
+     and the USB-CAN dongle (IEBus is not CAN) do not help either. So the analog
+     path below is documented for completeness and for anyone reading with different
+     hardware - it is NOT the route here.
+  Order of attack for THIS rig (cheapest first):
+  1. DMM, FREE, DO THIS FIRST. A11 and A27 to chassis at ACC. Confirms the pins are
+     the right ones and alive (not stuck at 0 V or 12 V), and gives you the
+     COMMON-MODE voltage, which both later steps need and which is currently
+     UNKNOWN. If it falls outside 0-3.3 V the ESP32 front end needs a divider.
+  2. ESP32 + LM393 + a TRIMPOT on the comparator reference, ~$15. This is the
+     REAL front end, not a throwaway test rig: the bridge needs it anyway, since the
+     ESP32's 3.3 V CMOS GPIOs are exactly as blind to 120 mV as the analyzer is. The
+     trimpot substitutes a SEARCH for a measurement - sweep the threshold until bits
+     appear - which is what buys you a result without a scope. 163 us bits are
+     trivial for it and its RMT peripheral exists to capture pulse trains. Dump RMT
+     as "duration_us,level" and decode with iebus_decode.py --pulses (that input
+     mode exists for exactly this rig). Do NOT substitute an RS-485 receiver
+     (MAX485, SN65HVD11) - its ~200 mV threshold sits ABOVE the 120 mV logic-0
+     level. The ESP32's ADC1 can also take a crude analog look (~10-50 kSa/s is
+     plenty, ~0.8 mV/LSB makes 120 mV ~150 counts) - noisy and nonlinear, but enough
+     for go/no-go; ADC2 is unusable with WiFi on.
+  3. A SCOPE IS INSURANCE, NOT A PREREQUISITE. Buy one only if stuck. What it buys
+     is DISAMBIGUATION: if nothing appears you otherwise cannot tell wrong-pins from
+     wrong-threshold from idle-bus from miswired from dead-input - the same ambiguity
+     that cost two failed B_CAN captures. If bought: 2 channels, >=10-20 mV/div, A-B
+     math. BANDWIDTH IS IRRELEVANT (163 us bits are ~6 kHz); vertical sensitivity is
+     the only spec that matters, and 2 channels matter because probing one leg
+     single-ended may show nothing. Measure the REAL swing first - the 20/120 mV
+     figures are RECEIVER TOLERANCES, not driver output. If the swing turns out to be
+     volts, the existing analyzer may suffice and no comparator is needed.
+  4. Proper silicon if you go further: Renesas HA12240 IEBus transceiver. No
+     off-the-shelf GA-Net/IEBus sniffer exists; the only prior art is a 2007 PIC
+     AVC-LAN sniffer using an LM393 as the bus receiver.
+  FOR COMPLETENESS, the analog path if you ever have a genuine analog-capable
+  analyzer: ANALOG mode on A11/A27, difference the two channels in software
+  (iebus_decode.py does it, Schmitt at the datasheet's 20/120 mV). ~20 mV/count
+  makes a 120 mV swing ~6 counts: good enough to answer "is the bus alive and does
+  it track playback", marginal for a decode you intend to build on.
   Sample rate: U is ~54 us (bit ~163 us), so 50 kS/s already gives ~2700 samples per
   period. For a DIGITAL/comparator capture 1 MS/s is harmless. For an ANALOG capture
   it is actively bad: Saleae analog export writes one CSV ROW PER SAMPLE (not per

@@ -26,6 +26,8 @@ Usage:
   python3 -I iebus_synth.py out.csv --frame MASTER:SLAVE:CTRL:hexbytes [--frame ...]
 Options:
   --analog         write volts (two columns, BUS+/BUS-) instead of a 0/1 column
+  --pulses         write a "duration_us,level" pulse list (the ESP32/RMT shape);
+                   decode it with iebus_decode.py --pulses
   --rate HZ        sample rate for the written CSV (default 200000)
   --unit US        period U in microseconds (default 54.3 = mode 0 per Fig. 2-1)
   --start-u N      start-bit low length in units of U (default 4)
@@ -112,6 +114,18 @@ def waveform(frames, unit_us=U_DEFAULT_US, start_u=4, gap_u=40,
         else:
             merged.append([lvl, d])
     return [(l, d) for l, d in merged]
+
+
+def write_pulses(path, runs):
+    """Write a "duration_us,level" pulse list -- the ESP32/RMT shape.
+
+    Use this to validate the ESP32 + LM393 path, which on this project's rig is the
+    real one: the owner's analyzer is an FX2 clone with no analog channels.
+    """
+    with open(path, "w") as fh:
+        fh.write("# duration_us,level  (synthetic IEBus mode 0)\n")
+        for lvl, dur in runs:
+            fh.write("%.1f,%d\n" % (dur * 1e6, lvl))
 
 
 def write_csv(path, runs, rate=200000, analog=False, noise=0.0):
@@ -236,7 +250,7 @@ def main(argv):
             frames.append((int(spec[0], 16), int(spec[1], 16), int(spec[2], 16),
                            list(bytes.fromhex(spec[3])) if spec[3] else []))
             i += 2
-        elif a in ("--analog", "--demo", "--broadcast"):
+        elif a in ("--analog", "--demo", "--broadcast", "--pulses"):
             flags.add(a)
             i += 1
         elif not a.startswith("--"):
@@ -262,12 +276,16 @@ def main(argv):
                     start_u=float(opt["--start-u"]), gap_u=float(opt["--gap-u"]),
                     broadcast="--broadcast" in flags,
                     jitter_pct=float(opt["--jitter"]))
-    write_csv(out, runs, rate=int(opt["--rate"]), analog="--analog" in flags,
-              noise=float(opt["--noise"]))
+    if "--pulses" in flags:
+        write_pulses(out, runs)
+    else:
+        write_csv(out, runs, rate=int(opt["--rate"]), analog="--analog" in flags,
+                  noise=float(opt["--noise"]))
     total = sum(d for _, d in runs)
     print("wrote %s: %d frame(s), %.1f ms, %s, U=%.1f us%s" %
           (out, len(frames), total * 1e3,
-           "analog volts (GA_BUS+/GA_BUS-)" if "--analog" in flags
+           "pulse list (decode with --pulses)" if "--pulses" in flags
+           else "analog volts (GA_BUS+/GA_BUS-)" if "--analog" in flags
            else "digital (comparator output)",
            float(opt["--unit"]), ", broadcast" if "--broadcast" in flags else ""))
     for (m, s, c, d) in frames:

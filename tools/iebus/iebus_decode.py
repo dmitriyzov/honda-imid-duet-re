@@ -81,9 +81,16 @@ INPUT. Saleae CSV, either flavour; the format is auto-detected.
     described in ga-net.md. Polarity is auto-detected (the bus idles at logic 1, so
     the level that occupies most of the capture is taken as the idle/low level);
     --invert overrides.
+  * PULSE LIST (--pulses) -- "duration_us,level" per line, which is what an ESP32's RMT
+    peripheral gives you. On THIS project's rig that is the expected path: the owner's
+    analyzer is an FX2/Logic-1 clone with NO analog channels at any price, so the
+    analog mode above is unavailable to it and the front end is an ESP32 + LM393 with
+    a trimpot on the comparator reference. Lines may also be "level,duration_us" --
+    pass --pulses-swapped -- and a leading non-numeric header line is skipped.
   Sample rate: U is ~54 us in mode 0, so 50-200 kS/s is plenty and 1 MS/s only makes
   the CSV huge. This reader streams, so a multi-GB file still decodes in flat memory,
-  but do not create one needlessly.
+  but do not create one needlessly. (A pulse list has no sample rate to choose; its
+  resolution is the RMT tick, and the ESP32's default 1 us tick is ample against 54 us.)
 
 Usage:
   python3 -I iebus_decode.py <capture.csv>                  # decode and print frames
@@ -94,6 +101,8 @@ Usage:
 Options:
   --plus/--minus COL   analog channel by header name or 0-based index
   --ch COL             single pre-squared channel (digital / comparator capture)
+  --pulses             input is a "duration_us,level" pulse list (ESP32 RMT), not a
+                       sampled CSV; --pulses-swapped if the columns are the other way
   --invert             flip the squared signal
   --hi V / --lo V      override the 0.120 / 0.020 V Schmitt levels (analog only)
   --unit US            force the period U in microseconds instead of self-calibrating
@@ -271,6 +280,45 @@ def squared_runs(path, cols, analog, invert, hi_v, lo_v):
     if lvl is not None and tprev is not None and tprev > t0:
         runs.append((lvl, t0, tprev - t0))
     return runs, sign
+
+
+def pulse_runs(path, invert, swapped):
+    """Read a "duration_us,level" pulse list into (level, t_start, width) runs.
+
+    This is the ESP32/RMT shape: the front end already squared the bus with a
+    comparator and reported edge-to-edge durations, so there is no sample rate and
+    no threshold to pick. Adjacent same-level entries are merged, which also absorbs
+    an RMT buffer boundary landing mid-pulse.
+    """
+    runs = []
+    t = 0.0
+    with open(path) as f:
+        for ln, line in enumerate(f):
+            s = line.strip().replace(",", " ").replace(";", " ")
+            if not s or s.startswith("#"):
+                continue
+            parts = s.split()
+            if len(parts) < 2:
+                continue
+            try:
+                a, b = float(parts[0]), float(parts[1])
+            except ValueError:
+                if ln == 0:
+                    continue        # a header line
+                continue
+            dur_us, lvl = (b, a) if swapped else (a, b)
+            lvl = 1 if lvl >= 0.5 else 0
+            if invert:
+                lvl ^= 1
+            if dur_us <= 0:
+                continue
+            w = dur_us / 1e6
+            if runs and runs[-1][0] == lvl:
+                runs[-1][2] += w
+            else:
+                runs.append([lvl, t, w])
+            t += w
+    return [(l, s, w) for l, s, w in runs], 1
 
 
 def autopolarity(runs):
@@ -601,7 +649,8 @@ def main(argv):
                 sys.exit("%s needs a value" % a)
             opt[a] = argv[i + 1]
             i += 2
-        elif a in ("--crib", "--stats", "--bits", "--invert"):
+        elif a in ("--crib", "--stats", "--bits", "--invert", "--pulses",
+                   "--pulses-swapped"):
             flags.add(a)
             i += 1
         else:
@@ -612,19 +661,27 @@ def main(argv):
     mode = int(opt["--mode"])
     limit = int(opt["--max"])
 
-    header, analog = sniff(path)
-    cols, _ = pick_columns(path, header, analog, opt["--plus"], opt["--minus"], opt["--ch"])
-    if analog and opt["--ch"] is None and len(cols) < 2:
-        sys.exit("analog capture needs two columns; pass --plus and --minus")
-    kind = "analog" if analog and opt["--ch"] is None else "digital/comparator"
-    print("# %s : %s capture, columns %s" %
-          (path, kind, ", ".join(header[c] for c in cols)))
-    if analog and opt["--ch"] is None:
-        print("# differencing %s - %s, Schmitt at %.0f mV / %.0f mV (datasheet levels)"
-              % (header[cols[0]], header[cols[1]], hi_v * 1000, lo_v * 1000))
-
-    runs, sign = squared_runs(path, cols, analog and opt["--ch"] is None,
-                              "--invert" in flags, hi_v, lo_v)
+    pulses = "--pulses" in flags or "--pulses-swapped" in flags
+    if pulses:
+        analog = False
+        print("# %s : pulse list (duration_us, level)%s" %
+              (path, ", columns swapped" if "--pulses-swapped" in flags else ""))
+        runs, sign = pulse_runs(path, "--invert" in flags,
+                                "--pulses-swapped" in flags)
+    else:
+        header, analog = sniff(path)
+        cols, _ = pick_columns(path, header, analog, opt["--plus"], opt["--minus"],
+                               opt["--ch"])
+        if analog and opt["--ch"] is None and len(cols) < 2:
+            sys.exit("analog capture needs two columns; pass --plus and --minus")
+        kind = "analog" if analog and opt["--ch"] is None else "digital/comparator"
+        print("# %s : %s capture, columns %s" %
+              (path, kind, ", ".join(header[c] for c in cols)))
+        if analog and opt["--ch"] is None:
+            print("# differencing %s - %s, Schmitt at %.0f mV / %.0f mV (datasheet levels)"
+                  % (header[cols[0]], header[cols[1]], hi_v * 1000, lo_v * 1000))
+        runs, sign = squared_runs(path, cols, analog and opt["--ch"] is None,
+                                  "--invert" in flags, hi_v, lo_v)
     if len(runs) < 10:
         print("# only %d level transitions -- the bus looks idle or unseen." % len(runs))
         print("# Saleae DIGITAL inputs cannot see IEBus (>1 V threshold vs 120 mV swing).")
