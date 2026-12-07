@@ -76,7 +76,21 @@ INSTRUMENT -- READ THIS BEFORE BUYING OR WIRING ANYTHING.
      the right ones and alive (not stuck at 0 V or 12 V), and gives you the
      COMMON-MODE voltage, which both later steps need and which is currently
      UNKNOWN. If it falls outside 0-3.3 V the ESP32 front end needs a divider.
-  2. ESP32 + LM393 + a TRIMPOT on the comparator reference, ~$15. This is the
+  2. BUILD THE PUBLISHED COMPARATOR. sigrok has a public-domain IEBus sniffer
+     schematic -- https://sigrok.org/wimg/4/43/Iebus-sniffer.png -- so there is no
+     need to improvise one. One section of an LM339 quad comparator plus four
+     resistors; full table, pin numbers and the two car-specific deltas are in
+     reference/ga-net.md under "The comparator, as actually published". The deltas,
+     because they matter: FIT R1 (120 ohm) LAST OR NOT AT ALL (termination across a
+     live vehicle bus -- same trap as R120 on the CAN rig, which we leave open), and
+     PULL R4 UP TO 3.3 V not 5 V when feeding 3.3 V logic, keeping V+ at 5 V for the
+     input common-mode headroom. Output is a plain TTL line: one logic-analyzer
+     channel, or an ESP32 GPIO. NOTE: the sigrok DECODER is not in mainline
+     libsigrokdecode (verified) and its page documents mode 2 / 39 us -- Toyota, not
+     Honda. Use tools/iebus/iebus_decode.py, which is mode-0 tested. So the circuit
+     is borrowed; the software is ours.
+  2b. ESP32 + LM393 + a TRIMPOT on the comparator reference, ~$15, IF the fixed-
+     threshold design above comes up empty. This is the
      REAL front end, not a throwaway test rig: the bridge needs it anyway, since the
      ESP32's 3.3 V CMOS GPIOs are exactly as blind to 120 mV as the analyzer is. The
      trimpot substitutes a SEARCH for a measurement - sweep the threshold until bits

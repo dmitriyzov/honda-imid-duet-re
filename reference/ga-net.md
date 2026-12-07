@@ -230,9 +230,8 @@ What actually works, cheapest first:
 
 1. **Meter first.** `A11` and `A27` to chassis. Confirm it is a low-voltage signal pair before
    anything else touches it.
-2. **Comparator front-end.** An LM339 or LM393 across the pair with a threshold around 70 mV,
-   TTL out into one logic-analyzer channel. This is what the IEBus community builds, and it is
-   a few dollars of parts.
+2. **Comparator front-end.** There is no need to improvise one — sigrok publishes a
+   known-good schematic, **public domain**, reproduced below. Roughly $5 of parts.
 3. **Or the proper silicon** — a Renesas **HA12240** IEBus differential transceiver.
 4. **Do not use a plain RS-485 receiver** (MAX485, SN65HVD11). Their ±200 mV threshold sits
    *above* the 120 mV logic-0 level.
@@ -256,6 +255,43 @@ believing any byte.
 > INSTRUMENT section has the real order: **DMM → ESP32 + LM393 + trimpot (~$15) → scope only if
 > stuck.** The ESP32 needs that comparator regardless, because its 3.3 V CMOS inputs are every
 > bit as blind to 120 mV as the analyzer is.
+
+### The comparator, as actually published
+
+[sigrok's IEBus sniffer schematic](https://sigrok.org/wimg/4/43/Iebus-sniffer.png) (public
+domain, uploader *Enki*) is the shortest path from the bare pair to a digital capture. One
+section of an **LM339** quad comparator, four resistors:
+
+| Part | Value | Connection |
+|---|---|---|
+| R1 | 120 Ω | `BUS+` to `BUS−`, at the connector — **termination** |
+| R2 | 180 Ω | `BUS+` to LM339 pin 5 (IN1+) |
+| R3 | 180 Ω | `BUS−` to LM339 pin 4 (IN1−) |
+| R4 | 10 kΩ | LM339 pin 2 (OUT1) up to the pull-up rail |
+| — | — | LM339 pin 3 = V+, pin 12 = GND |
+
+Pin 2 is the capture point, and it is a plain TTL line — one logic-analyzer channel, grounds
+tied. Pin numbers check out against the real LM339 pinout (OUT1=2, V+=3, IN1−=4, IN1+=5,
+GND=12). Note what the design does **not** have: **no trimpot, no offset network.** It compares
+`BUS+` against `BUS−` at approximately zero volts and relies on the bus itself being either
+≤20 mV or ≥120 mV. Simpler than a biased-threshold design, at the cost of having no threshold
+to sweep if it does not work first time.
+
+Two deltas for a car, as opposed to the bench this was presumably drawn for:
+
+- **Fit R1 last, or not at all.** 120 Ω across a live vehicle bus is a load, and the real
+  modules already terminate it — the same trap as `R120` on the CAN rig, which this project
+  deliberately leaves open. Nothing else in the circuit needs R1: the bus drives the
+  differential, and the comparator inputs are high-impedance behind R2/R3.
+- **Pull R4 up to 3.3 V, not 5 V,** if the capture device is 3.3 V logic (this project's FX2
+  clone is, and cheap clones often wire the chip straight to the header). The output is
+  open-collector, so the pull-up rail sets the logic-high level independently of V+ — keep
+  **V+ at 5 V**, because that is what buys the input common-mode headroom.
+
+That headroom is the one thing still unmeasured and worth a meter before power-up: an LM339
+on 5 V accepts inputs from 0 V to about **V+ − 1.5 V = 3.5 V**. If GA-Net's common-mode voltage
+sits outside that window the circuit will not work as drawn, and one DC reading on `A27` and
+`A11` to chassis settles it.
 
 ### Decoding what you captured
 
@@ -293,6 +329,16 @@ The link layer is solved and tooled. Honda's *message catalog* is not published 
   changer on Toyota's AVC-LAN, which is IEBus too. **Ships a Wireshark IEBus dissector.**
 - [flux242's AVC-LAN/IEBus sniffer](http://flux242.blogspot.com/2007/09/avclan-iebus-sniffer-and-device.html)
   — sniffer plus device emulator, with schematics.
+- [sigrok's IEBus page](https://sigrok.org/wiki/Protocol_decoder:Iebus) — **the hardware is the
+  value here.** Its [schematic](https://sigrok.org/wimg/4/43/Iebus-sniffer.png) is public domain
+  and is the front end written up above. Two caveats on the software, both verified:
+  the decoder is **not in mainline libsigrokdecode** (cloned at HEAD `71f4514`, 1 Oct 2024:
+  132 decoders, no `iebus`, no `avclan`, and all three source links on the page are dead),
+  despite the page claiming "Status: 100%"; and every timing figure on it is **mode 2, 39 µs/bit**
+  — Toyota AVC-LAN, four times faster than Honda's mode 0. It also defers frame-field
+  annotation to a separate `avclan` decoder. So treat it as a circuit, not a decoder;
+  `../tools/iebus/iebus_decode.py` is the mode-0-tested path and self-calibrates `U` rather
+  than hard-coding a mode.
 - [Hacking GA-NET to get touchscreen coordinates](https://acurazine.com/forums/audio-video-electronics-navigation-22/%5Bworking-%5D-hacking-ga-net-iebus-get-touchscreen-coordinates-346909/page7/)
   — Honda-specific and marked working; also the source for "Acura/Honda use mode 0".
 - [Reversing the Acura/Honda CD changer protocol](https://www.eevblog.com/forum/projects/reversing-acurahonda-cd-changer-protocol/)
