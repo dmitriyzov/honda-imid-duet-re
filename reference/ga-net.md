@@ -288,10 +288,37 @@ Two deltas for a car, as opposed to the bench this was presumably drawn for:
   open-collector, so the pull-up rail sets the logic-high level independently of V+ — keep
   **V+ at 5 V**, because that is what buys the input common-mode headroom.
 
-That headroom is the one thing still unmeasured and worth a meter before power-up: an LM339
-on 5 V accepts inputs from 0 V to about **V+ − 1.5 V = 3.5 V**. If GA-Net's common-mode voltage
-sits outside that window the circuit will not work as drawn, and one DC reading on `A27` and
-`A11` to chassis settles it.
+**RESOLVED 2026-12-09 — the common-mode voltage no longer needs measuring.** The
+**µPD72042B** datasheet (NEC, S13990EJ3V0DS, Aug 2002) specifies it: `VOCOM = 1/2 VDD ± 0.25 V`,
+so a 5 V node holds the pair at **2.25–2.75 V**. That is comfortably inside an LM339's
+0 V to `V+ − 1.5 V` = 3.5 V input window, so **V+ = 5 V is correct and the 12 V variant of this
+circuit is unnecessary.** The receiver side of the same table also confirms the two levels this
+file has been quoting — `VIH = 120 mV` min, `VIL = 20 mV` max — and adds a third number nobody
+had: **`VIHYS = 25 mV` typical input hysteresis.** Real IEBus receivers ignore differential
+wobble below 25 mV; the LM339 circuit below has **no hysteresis at all**, which is its one
+substantive deviation from the silicon (see the hysteresis note after the table).
+
+### Where sigrok's resistor values actually come from
+
+They are **NEC's**, not sigrok's. The µPD72042B datasheet's "Circuit connected to IEBus" figure
+gives exactly:
+
+- **protective resistor `RS` = 180 Ω ± 5 %** — in series on each leg, one pair per node
+- **terminating resistor `RL` = 120 Ω ± 5 %** — one per *bus*, not per node
+
+sigrok's schematic is that figure with the µPD72042B swapped for an LM339 comparator. So R2/R3
+= 180 Ω are the per-node series resistors a sniffer legitimately needs, and **R1 = 120 Ω is the
+bus's single terminator, which a car already has.** Omitting R1 is therefore confirmed by the
+datasheet rather than merely argued by analogy to the CAN rig. Two further cautions from the
+same page, worth honouring on a car: **do not put inductive parts in the bus line**, and total
+bus capacitance between BUS+ and BUS− must stay under **8000 pF** at a 6 MHz node clock.
+
+**Adding the missing hysteresis.** If the comparator chatters on an idle bus, feed a resistor
+back from the LM339's output (pin 2) to its `IN1+` (pin 5). With a 3.3 V pull-up rail and the
+180 Ω series resistor at the input, the injected offset is `3.3 V × 180 / (Rf + 180)`, so
+**Rf ≈ 22 kΩ** reproduces the silicon's 25 mV. Note for the record that an earlier suggestion of
+**1 MΩ in this position was wrong by a factor of about 40** — it yields ~0.6 mV and does
+nothing.
 
 ### Decoding what you captured
 
@@ -329,6 +356,16 @@ The link layer is solved and tooled. Honda's *message catalog* is not published 
   changer on Toyota's AVC-LAN, which is IEBus too. **Ships a Wireshark IEBus dissector.**
 - [flux242's AVC-LAN/IEBus sniffer](http://flux242.blogspot.com/2007/09/avclan-iebus-sniffer-and-device.html)
   — sniffer plus device emulator, with schematics.
+- **µPD72042B datasheet** (NEC, `S13990EJ3V0DS`, 3rd edition, Aug 2002) — the *other* NEC IEBus
+  part, and for hardware purposes the more useful of the two. Unlike the µPD6708 it **contains
+  the IEBus driver and receiver** and connects straight to the bus through the 180 Ω series
+  resistors, so it needs no comparator and no external transceiver. Layers 1 and 2 in hardware,
+  **33-byte TX / 40-byte RX FIFOs** (versus the µPD6708's 4 / 20), three- or two-wire serial to
+  the host, 16-pin SOP, 5 V, 6 or 6.29 MHz crystal, modes **0 and 1 only** (no mode 2 —
+  consistent with Honda being mode 0 at ~3.9 Kbps). **Its host serial is LSB-first**, where the
+  µPD6708's is MSB-first; that difference is a usable signature when hunting the GA-Net port in
+  head-unit firmware. It is obsolete (Rochester lists it so) but broker stock exists around
+  $2.50–$3.75; not an Amazon part, and broker supply carries counterfeit risk.
 - [sigrok's IEBus page](https://sigrok.org/wiki/Protocol_decoder:Iebus) — **the hardware is the
   value here.** Its [schematic](https://sigrok.org/wimg/4/43/Iebus-sniffer.png) is public domain
   and is the front end written up above. Two caveats on the software, both verified:
