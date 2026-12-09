@@ -83,14 +83,14 @@ DUMPING iMID FIRMWARE (hardware, if HDS/packages unavailable) -- assuming JCI SH
   Neither iMID opened/ID'd yet. Start: open one, read NAND + SoC markings, confirm it's an SH7761.
 
 COMPARE-AND-MODIFY (user idea; promising; GATED on getting firmware):
-  If old (DUET) and new (B_CAN) iMIDs are the same JCI/SH7761/QNX platform, firmware likely shares
-  most code, differing mainly in the input-bus handler. Old iMID connector ALREADY has B_CAN pins
-  (A15/A31). Two routes:
-   A. FLASH the new (CAN) firmware onto the OLD hardware -> native CAN now-playing AND keeps video
+  If old (DUET) and new (display-audio, GA-Net) iMIDs are the same JCI/SH7761/QNX platform,
+  firmware likely shares most code, differing mainly in the input-bus handler. Old iMID connector
+  ALREADY has GA-Net pins (A11/A27). Two routes:
+   A. FLASH the new firmware onto the OLD hardware -> native GA-Net now-playing AND keeps video
       input -> both camera + now-playing, NO external bridge. Risks: part-number compat check may
       reject/brick; new fw may not drive old board's video path; brick recovery.
-   B. PATCH the old firmware to add a B_CAN now-playing listener, using the new firmware's CAN parser
-      as reference (diff the two images). Keeps all old features (video); controlled; real QNX/SH4
+   B. PATCH the old firmware to add a GA-Net now-playing listener, using the new firmware's
+      GA-Net handler as reference (diff the two images). Keeps all old features (video); controlled; real QNX/SH4
       RE+dev effort.
   Either could ELIMINATE the ESP32 bridge. Trade-off: higher reward (native, keeps video, no extra
   HW) but higher risk + gated on firmware access + flashability. Keep the ESP32 bridge as the
@@ -119,17 +119,19 @@ iMID PRESENCE HANDSHAKE (the key behavioral concept; plausible, not yet verified
      DUET analog -> explains why the Metra HDCC needed DUET_CONT tied to ACC (presence handshake).
   Our check: grep of HU firmware (MiconMsgLib/CANMsgLib + strings) for a named present/navi/standalone
   flag found NOTHING -> not confirmed, not refuted; may live in the GA-Net status/slave classes
-  (GaNetSlaveInfo/GaNetStatusInfo/RequestGaNetStatus) or the sub-CPU GADISP B_CAN emission.
+  (GaNetSlaveInfo/GaNetStatusInfo/RequestGaNetStatus) or the sub-CPU's GA-Net link.
 
 ERA-SPECIFIC FRAMES: 2012-14 vs 2015-16 B-CAN frames reportedly differ in IDs, payloads, AND
-checksums (time-sync + media metadata). An aftermarket Raise CANBUS box fails on a 2015-16 iMID
+checksums (time-sync + media metadata, per the source). For THIS head unit, B-CAN carries the
+clock but no media text (measured: honda-sasanqua-re BCAN-RESULT-no-text-on-bcan.txt). An aftermarket Raise CANBUS box fails on a 2015-16 iMID
 because it broadcasts pre-facelift (2012-14) frames the facelift iMID rejects. Takeaway: emulate the
 TARGET generation's frames exactly.
 
 SHARPENS THE COMPARE-AND-MODIFY DREAM: the user's CarPlay HU is itself a 2015-16 facelift unit, so it
-already emits facelift B-CAN now-playing (our traced RN_GADISP -> sub-CPU -> B_CAN). A 2015-16 iMID
-accepts those natively (OEM pairing). => old iMID HARDWARE (video) running FACELIFT firmware would
-accept the HU's B-CAN now-playing DIRECTLY -- no bridge, no DUET. Gated on: same flashable platform,
+already emits facelift now-playing on GA-Net (RN_GADISP -> sub-CPU -> on-chip IEBus controller;
+layout in honda-sasanqua-re SubCPU-DisplayTask-0x1d-which-wire.txt). A 2015-16 iMID accepts those
+natively (OEM pairing). => old iMID HARDWARE (video, and it has GA-Net pins) running FACELIFT
+firmware would accept the HU's GA-Net now-playing DIRECTLY -- no bridge, no DUET. Gated on: same flashable platform,
 part-number compat not bricking, facelift fw driving the old board's video path.
 
 GRAIN OF SALT: the dudu post is an aftermarket-vendor feature request, LLM-polished; "Honda Connect/

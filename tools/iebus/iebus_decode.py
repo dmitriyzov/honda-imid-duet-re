@@ -95,6 +95,7 @@ INPUT. Saleae CSV, either flavour; the format is auto-detected.
 Usage:
   python3 -I iebus_decode.py <capture.csv>                  # decode and print frames
   python3 -I iebus_decode.py <capture.csv> --crib           # group payloads for a crib
+  python3 -I iebus_decode.py <capture.csv> --messages       # join split frames, GA-Net view
   python3 -I iebus_decode.py <capture.csv> --stats          # calibration + bus health
   python3 -I iebus_decode.py <capture.csv> --plus 'GA+' --minus 'GA-'
   python3 -I iebus_decode.py <capture.csv> --bits           # raw bit/pulse dump
@@ -322,11 +323,16 @@ def pulse_runs(path, invert, swapped):
 
 
 def autopolarity(runs):
-    """A wired-AND bus idles quiet, so whichever level holds most of the capture is
-    the idle (logic "1") level and must map to 0. Returns possibly-flipped runs."""
-    t1 = sum(w for l, _, w in runs if l == 1)
-    t0 = sum(w for l, _, w in runs if l == 0)
-    if t1 > t0:
+    """Find the idle (logic "1") level and map it to 0. Returns possibly-flipped runs.
+
+    The idle level is the one holding the LONGEST single run: gaps between frames and
+    start bits are far longer than any bit pulse. (Picking the level that holds most of
+    the TOTAL time fails on a dense burst of back-to-back frames -- e.g. a track-change
+    text burst -- where the active level can dominate; the two-frame self-test caught it.)
+    """
+    m1 = max((w for l, _, w in runs if l == 1), default=0.0)
+    m0 = max((w for l, _, w in runs if l == 0), default=0.0)
+    if m1 > m0:
         return [(l ^ 1, s, w) for l, s, w in runs], True
     return runs, False
 
@@ -499,6 +505,66 @@ def parse_best(bits, mode, ack_mode):
 
 # ------------------------------------------------------------------ output
 
+def reassemble(frames):
+    """Join frames into messages. A message longer than the mode's per-frame maximum
+    continues in later frames from the same master to the same slave with the same
+    control, each carrying a length field = bytes still to come. Returns dicts with
+    master, slave, control, broadcast, t, data, frames (count), complete."""
+    out, pending = [], {}
+    for f in frames:
+        if f.get("master") is None or f.get("data") is None:
+            continue
+        key = (f["master"], f.get("slave"), f.get("control"))
+        p = pending.get(key)
+        if p is not None and f["length_nominal"] == p["total"] - len(p["data"]):
+            p["data"] += f["data"]; p["frames"] += 1
+        else:
+            if p is not None:                     # an unfinished message was abandoned
+                out.append(p)
+            p = {"master": f["master"], "slave": f.get("slave"), "control": f.get("control"),
+                 "broadcast": f.get("broadcast"), "t": f.get("t", 0.0),
+                 "total": f["length_nominal"], "data": list(f["data"]), "frames": 1}
+        p["complete"] = len(p["data"]) >= p["total"]
+        if p["complete"]:
+            pending.pop(key, None)
+            out.append(p)
+        else:
+            pending[key] = p
+    out += [p for p in pending.values()]
+    out.sort(key=lambda m: m["t"])
+    return out
+
+
+def ganet_checksum_ok(msg):
+    """The sasanqua HU's GA-Net message checksum (last byte); see iebus_synth.py."""
+    d = msg["data"]
+    if not msg.get("complete") or len(d) < 2:
+        return False
+    def swap(a):
+        return ((a >> 4) + ((a & 0xF) << 4)) & 0xFF
+    s = ((0x0F if msg.get("broadcast") else 0x8F) + len(d) + sum(d[:-1]) +
+         swap(msg["master"]) + swap(msg["slave"] or 0)) & 0xFF
+    return s == d[-1]
+
+
+def print_messages(frames, limit):
+    """One line per message; class-0x60/0x68 text messages are unpacked."""
+    msgs = reassemble(frames)
+    print("%-12s %-4s %-4s %-3s %-4s %-6s %s" %
+          ("time[s]", "mstr", "slav", "ctl", "len", "cksum", "data"))
+    for m in msgs[:limit]:
+        d = m["data"]
+        ck = "ok" if ganet_checksum_ok(m) else ("short" if not m["complete"] else "BAD")
+        line = "%-12.6f %03x  %03x  %X   %-4d %-6s %s" % (
+            m["t"], m["master"], m["slave"] or 0, m["control"] or 0, m["total"], ck, hexs(d))
+        if len(d) >= 9 and d[0] in (0x60, 0x68):
+            line += "\n%14stext: page %02x  ldev %02x  field %x chunk %d  %r" % (
+                "", d[1], d[2], d[7] & 0xF, d[7] >> 4, ascii_of(d[8:-1]).rstrip("."))
+        print(line)
+    if len(msgs) > limit:
+        print("... %d more messages" % (len(msgs) - limit))
+
+
 def ascii_of(data):
     return "".join(chr(b) if 32 <= b < 127 else "." for b in data)
 
@@ -650,7 +716,7 @@ def main(argv):
             opt[a] = argv[i + 1]
             i += 2
         elif a in ("--crib", "--stats", "--bits", "--invert", "--pulses",
-                   "--pulses-swapped"):
+                   "--pulses-swapped", "--messages"):
             flags.add(a)
             i += 1
         else:
@@ -710,6 +776,9 @@ def main(argv):
         return 0
     if "--crib" in flags:
         print_crib(frames)
+        return 0
+    if "--messages" in flags:
+        print_messages(frames, limit)
         return 0
     print_frames(frames, limit)
     if len(frames) > limit:

@@ -2,14 +2,16 @@
 
 **Goal.** Get CarPlay "Now Playing" text onto the user's *installed* 2012–14 iMID. That
 iMID is kept because it hosts the front-camera video input (used for tight-space parking);
-the newer B_CAN iMID can't take that video. The old iMID receives now-playing over **DUET**,
-so a small translator sits between the new head unit and it.
+the newer display-audio iMID can't take that video. The old iMID receives now-playing over
+**DUET**, and the new head unit has no DUET at all, so a small translator sits between them:
+it reads the head unit's **GA-Net** output and writes DUET.
 
 > **How the metadata gets in.** CarPlay itself emits no track text on any bus — it hands the
 > sub-CPU a 3-byte `DIPO_IMID_STATUS_APPS` status and nothing else. So the plan is to patch the
-> head unit to emit CarPlay's now-playing on the existing **CD (or USB)** external-display
-> path, which already carries track text; the iMID then shows it as if a CD were playing. The
-> accepted cost is a CD icon instead of cover art. That firmware work is the sibling
+> head unit to report CarPlay as **iPod**, whose now-playing path already carries track text
+> out over GA-Net; the bridge then writes it to the iMID as the DUET **iPod** family (iPod icon,
+> UTF-16 text, no cover art). B_CAN carries no track text (measured); it carries the HU's clock,
+> which the bridge can use for the DUET time message. The firmware work is the sibling
 > **honda-sasanqua-re** project; this repo owns everything from there to the iMID.
 
 Confidence markers: **Verified** / **Inferred** / **Open**.
@@ -72,10 +74,10 @@ Full pinout: [../reference/duet-pinout.csv](../reference/duet-pinout.csv).
   something answers. The bridge **should** reply `0x06` to the iMID's frames, and the sketch
   does — but it is not a gate: the Metra HDCC never answers, and the iMID polled 414 times and
   worked anyway. Replying just stops the polling.
-- **Input side** — the CD/USB external-display path, once the head unit is patched to route
-  CarPlay through it (`honda-sasanqua-re` `docs/07-resona-extdisp.md`,
-  `docs/notes/DESIGN-CarPlay-to-iMID.txt`). Deployment of modified firmware is that project's
-  open problem, not this one's.
+- **Input side** — the head unit's GA-Net text messages (iPod page), with CarPlay patched to
+  report as iPod (`honda-sasanqua-re` `docs/07-resona-extdisp.md`,
+  `docs/notes/DESIGN-Output-CarPlay-As-iPod.txt`). The GA-Net reader is not built yet; a
+  capture comes first. Deployment of modified firmware is that project's open problem.
 - The camera path is untouched (separate analog video into the iMID); the bridge only
   *adds* now-playing and is fully reversible (unplug it).
 
@@ -160,13 +162,11 @@ Tile still appears → artwork is local and the hunt is over. A comparator front
 
 Out of scope for the DUET bridge either way: whatever the path is, it is not DUET.
 
-## CORRECTION — iPod text IS driven over DUET by the HU — **Verified 2026-11-19**
+## iPod text IS driven over DUET by the HU — **Verified 2026-11-19**
 
-Earlier notes ([notes/DUET-Bridge-Option.txt](notes/DUET-Bridge-Option.txt) lines ~185, 193,
-225, 242) held that iPod and USB are "iMID-owned" sources the iMID plays itself, that their
-now-playing text is generated locally, and therefore that *"'iPod source + text' over DUET may
-be ignored because the iMID owns iPod locally"*. That was inference from a walkthrough video,
-and the captures **falsify it**.
+PITFALL: it is tempting to treat iPod and USB as "iMID-owned" sources whose text the iMID
+generates itself, so that iPod-family frames sent over DUET would be ignored. The captures
+**falsify that**.
 
 With an iPhone on the port, `op 0x30` byte 2 = `0x06` and three `op 0x50` sub-`0x06` text frames
 carrying UTF-16BE are sent **by the head unit**, on the HU→iMID wire, and the iMID renders them

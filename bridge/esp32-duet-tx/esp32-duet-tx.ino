@@ -1,14 +1,13 @@
 // CarPlay -> 2012-14 iMID bridge, DUET transmit side.
 //
-// What this does today: drives the iMID's DUET_RX line with now-playing frames at
+// What this does today: drives the DUET_TX line (into the iMID) with now-playing frames at
 // 19200 8E1 (EVEN parity). The frame builder is duet_tx.h, verified byte-for-byte against captured
 // head-unit frames. That half is done and testable on its own.
 //
-// What it does NOT do yet: get the metadata. See bridge/README.md -- the CarPlay
-// source on the 2015-16 head unit emits only a 3-byte "Apps" status, no track text,
-// so there is nothing to read off B_CAN while CarPlay is playing. Until that is
-// solved upstream, use MODE_SERIAL to prove out the DUET side, or MODE_BCAN with a
-// Bluetooth/USB/CD source, which the head unit does describe on B_CAN.
+// What it does NOT do yet: get the metadata. The 2015-16 head unit sends track text over
+// GA-Net (IEBus), not B_CAN; B_CAN carries only its clock. A GA-Net reader needs the
+// front end in reference/ga-net.md and the message layout from a capture. Until then,
+// use MODE_SERIAL to prove out the DUET side. See bridge/README.md.
 //
 // The link is SYMMETRIC: both sides send DLE/STX/ETX frames and both ACK with 0x06.
 // At power-up the iMID polls with an op-0xd4 frame until something transmits. ACKing those
@@ -38,7 +37,7 @@
 
 // ---- pick how metadata arrives -------------------------------------------------
 #define MODE_SERIAL 1     // type "Title|Artist|Album" into the USB serial monitor
-#define MODE_BCAN   0     // read the head unit's B_CAN meter frames (see bridge/README.md)
+#define MODE_GANET  0     // read the head unit's GA-Net text messages (not implemented)
 
 static const int PIN_DUET_TX = 17;   // -> DUET_TX  (iMID A29 / radio B5), via level shifter
 static const int PIN_DUET_RX = 16;   // <- DUET_RX  (iMID A13 / radio B4)
@@ -152,11 +151,11 @@ void loop() {
   }
 #endif
 
-#if MODE_BCAN
-  // Metadata source not implemented. The B_CAN meter message classes
-  // (CANMsg_BCAN_METER_NAVI_RMD, CANMsg_BCAN_MET_CUSTOM) are identified but their
-  // byte semantics are not decoded -- see honda-sasanqua-re docs/07-resona-extdisp.md.
-  // Decode them, then call duet_send_track() on change. B_CAN is 125 kbit/s.
-  #error "MODE_BCAN: no decoded B_CAN metadata frames yet -- see bridge/README.md"
+#if MODE_GANET
+  // Metadata source not implemented. Track text arrives as class-0x60 GA-Net messages
+  // (layout: honda-sasanqua-re docs/notes/SubCPU-DisplayTask-0x1d-which-wire.txt);
+  // field numbers and text encoding come from the first capture. Reassemble each
+  // message, check its checksum, then call duet_send_track() on change.
+  #error "MODE_GANET: no GA-Net reader yet -- see bridge/README.md"
 #endif
 }

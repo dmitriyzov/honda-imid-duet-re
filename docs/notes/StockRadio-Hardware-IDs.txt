@@ -98,7 +98,8 @@ the programming pins and the bus port.
 OUTCOME LOGIC
 -------------
 - V850 reads out  -> RE its DUET transmit code directly (same method as CarPlay V850) ->
-  exact frame format for the ESP32 B_CAN->DUET bridge. Best case.
+  the radio's full DUET repertoire (DUET is already decoded from captures, so this is now
+  a cross-check, not a prerequisite).
 - V850 read-locked -> no loss; fall back to the bench DUET capture with KNOWN content
   (analysis/DUET-Capture-Analysis.txt), which needs no firmware.
 Run both in parallel: capture is cheap + guaranteed to produce data; dump is higher

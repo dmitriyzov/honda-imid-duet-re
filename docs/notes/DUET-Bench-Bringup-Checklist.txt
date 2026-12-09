@@ -100,7 +100,7 @@ time of the change so bytes can be matched to meaning. One action per capture is
 [ ] cap07_cdtext:  PRIMARY. Insert a CD burned with CD-TEXT (known title/artist per track).
     BOTH the old and new radios have a CD slot, and CD is HU-fed to the iMID over DUET, so
     this directly shows the "HU -> iMID now-playing TEXT" channel the bridge will likely
-    hijack (CD is a top masquerade candidate — see DUET-Bridge-Option.txt). Play track 1
+    hijack. Play track 1
     (known title/artist), then SKIP to track 2 (different known title/artist) mid-capture;
     note both titles + the skip time.
     How: burn as an AUDIO CD (not an MP3 data disc) with CD-TEXT enabled in the burner app.
@@ -170,7 +170,7 @@ Also try B+ first, THEN apply ACC separately (some units want to see the ACC tra
 
 CONSEQUENCE: capturing real now-playing (CD-Text) frames ON THE BENCH may be blocked by the
 security lock. Viable routes instead:
-  * HDCC/AXHN-1 for the PROTOCOL (framing/handshake) -- see DUET-Bridge-Option.txt.
+  * HDCC/AXHN-1 for the PROTOCOL (framing/handshake) -- see reference/hdcc-01-teardown.md.
   * IN-CAR back-probe of DUET for the now-playing PAYLOAD (everything already enabled there).
 
 HDCC/AXHN-1 ANALYZER SAFETY: DUET_CONT is tied to ACC = static 12V. It is NOT a data line --

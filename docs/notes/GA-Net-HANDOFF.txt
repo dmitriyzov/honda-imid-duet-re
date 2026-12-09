@@ -213,7 +213,8 @@ AUTHORITATIVE: honda-sasanqua-re/docs/notes/SubCPU-DisplayTask-0x1d-which-wire.t
                     logical device (displays 0x01/0x11/../0x61), byte 7 = field | chunk<<4,
                     then 16 bytes of the field (pre-filled 0xFF). Max 32 bytes per field.
      Messages run up to 31 data bytes; in mode 0 the controller splits them across 16-byte
-     frames, so the decoder must reassemble before checking the checksum.
+     frames. tools/iebus/iebus_decode.py --messages joins the frames, checks this checksum
+     and unpacks class-0x60 text (self-tested: iebus_synth.py --selftest).
    - STILL NEEDS A CAPTURE: which field number is title/artist/album, the text encoding,
      the iMID's unit address (n) and logical devices, and the bus mode on this car.
    - UARTA1, the only slow-8E1 (DUET-format) channel, is never used by this build, and the

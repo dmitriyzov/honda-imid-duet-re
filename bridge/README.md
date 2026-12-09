@@ -21,25 +21,26 @@ so a bridge that writes the new title directly will leave the previous song on s
 on every skip. Measured sequence in
 [../reference/duet-nowplaying-protocol.md](../reference/duet-nowplaying-protocol.md).
 
-The **metadata source** is unchanged — patch the head unit so CarPlay's now-playing is emitted
-on the existing external-display path.
+The **metadata source** is the head unit's existing iPod now-playing path, with CarPlay
+patched to report as iPod (the sibling **honda-sasanqua-re** repo's masquerade).
 
 ⚠ **That path is not DUET.** The 2015-16 display-audio head unit has **no DUET pins at all**
-(`NAVI_15.pdf`: zero occurrences of the word). Its link to an iMID is **GA-Net** (`D1` GA BUS- /
-`D7` GA BUS+) and **B_CAN** (`C3` B-CAN_L / `C13` B-CAN_H), so the bridge reads one of those and
-writes DUET. Status of each, honestly:
+(`NAVI_15.pdf`: zero occurrences of the word). Its links to an iMID are **GA-Net** (`D1` GA BUS- /
+`D7` GA BUS+) and **B_CAN** (`C3` B-CAN_L / `C13` B-CAN_H). What each carries:
 
-- **B_CAN** — no valid capture of *this* head unit exists yet; the USB-CAN interface arrived
-  2026-11-27. **Test this first**: the tool is already in hand and it costs nothing.
-- **GA-Net** — "the head unit emits now-playing here" is a **hypothesis**. It rests on eight
-  class names in the firmware (`GaNetDataInfo`, `GaNetStatusInfo`, `GaNetSlaveInfo`,
-  `GaNetKeyCmdInfo` and four more), **none of which is a display or text method**. Reading the
-  bus needs a comparator front-end built first — see
-  [../reference/ga-net.md](../reference/ga-net.md).
+- **GA-Net — the now-playing text.** The head unit's sub-CPU sends track text through its
+  on-chip IEBus controller as class-`0x60` messages, 16 bytes of a field each, page `0x22` for
+  iPod (read from the firmware; layout and checksum in honda-sasanqua-re
+  `docs/notes/SubCPU-DisplayTask-0x1d-which-wire.txt`). No GA-Net byte has been captured on the
+  car yet; that capture fills in field numbers, text encoding and the iMID's address. Front end
+  and decoder: [../reference/ga-net.md](../reference/ga-net.md), `../tools/iebus/`.
+- **B_CAN — the clock, not text.** Measured: the head unit sends three messages on B_CAN and
+  none carries track text (honda-sasanqua-re `docs/notes/BCAN-RESULT-no-text-on-bcan.txt`). One
+  of them, `0x16F97D54`, is the HU's wall clock, which the bridge can use as its time source.
 
-That makes the bridge's input the *existing, already-working* CD/USB metadata path rather
-than anything CarPlay-specific, which is what the firmware work in the sibling
-**honda-sasanqua-re** repo delivers. Nothing below blocks on CarPlay any more.
+So the bridge reads GA-Net (and optionally B_CAN for the time) and writes DUET. Nothing below
+blocks on CarPlay: any source that already shows on the HU's iPod screen exercises the same
+path.
 
 - [`esp32-duet-tx/duet_tx.h`](esp32-duet-tx/duet_tx.h) — portable C99 frame builder.
   Byte-for-byte identical to captured head-unit frames (checked by
@@ -82,20 +83,17 @@ conductor so the bridge is the sole transmitter.
 answers and the iMID works regardless. The sketch answers anyway — it stops the polling and
 keeps a capture readable — but a missing ACK is never the reason something does not work.
 
-## Why the input side is the CD path, and not B_CAN-during-CarPlay
+## Why the head unit needs a patch for CarPlay
 
-Worth recording so it is not re-litigated: a bridge that simply listens on B_CAN while CarPlay
-plays would hear nothing. Per the sibling repo's static analysis
-(`docs/notes/CarPlay_Metadata_Findings.txt`, `docs/notes/DESIGN-CarPlay-to-iMID.txt`), CD,
-radio, iPod, USB and Bluetooth sources hand track text to the V850 sub-CPU, which builds the
-B_CAN meter frames — but CarPlay hands it only a 3-byte status
-(`DIPO_IMID_STATUS_APPS`), and the sub-CPU maps CarPlay to display state 11, which drops track
-text. The iAP2 `NowPlayingUpdate` payload is received and queued in `NEventWatcher.exe`, but no
-path from there to the B_CAN sender has been found.
+Worth recording so it is not re-litigated: a bridge that simply listens to the head unit while
+CarPlay plays would hear no track text on any bus. Per the sibling repo
+(`docs/notes/CarPlay_Metadata_Findings.txt`, `docs/notes/DESIGN-Output-CarPlay-As-iPod.txt`),
+CD, radio, iPod, USB and Bluetooth sources hand track text to the V850 sub-CPU, which sends it
+out over GA-Net — but CarPlay hands it only a 3-byte status (`DIPO_IMID_STATUS_APPS`), and the
+sub-CPU maps CarPlay to a display state that drops track text.
 
-Hence the chosen plan: make CarPlay *report as CD or USB* upstream, and the metadata arrives on
-a path that already works. The deployment gate for modified firmware is tracked in the sibling
-repo.
+Hence the plan: make CarPlay *report as iPod* upstream, so its metadata arrives on a path that
+already works. The deployment gate for modified firmware is tracked in the sibling repo.
 
 ## Looking like a CD source — the fallback
 
@@ -206,7 +204,10 @@ fault and is not. `pkill -f duet_send.py` first if unsure.
 
 **Send the time message and the iMID follows it** — verified by pushing a deliberately wrong
 7:11 AM and watching the display change. The bridge therefore **needs a time source** (the
-car's clock off B_CAN, or a small RTC); it cannot leave the job to the iMID.
+head unit's clock off B_CAN, message `0x16F97D54` — decoder in honda-sasanqua-re
+`tools/can/hu_time_16f97d54.py` — or a small RTC); it cannot leave the job to the iMID. On the
+one capture so far that message carried the HU's unset boot default (2013-01-01), so check it
+after the HU clock is set.
 
 The iMID's own clock menu stays **frozen** either way — with the time message, without it, and
 across a power cycle. That is also how the car behaves with its stock radio, so it is normal

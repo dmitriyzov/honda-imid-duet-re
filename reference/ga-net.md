@@ -212,8 +212,10 @@ screen. Details, the checksum formula and what a first capture should show:
 supply the field numbers (title/artist/album), the text encoding and the iMID's own address.
 
 Messages can be longer than the 16 data bytes a mode-0 frame carries (the firmware builds up
-to 31). The controller splits such a message across frames, so a decoder has to reassemble
-before checking the checksum.
+to 31). The controller splits such a message across frames: the first frame's length field is
+the whole message, each later one's the bytes still to come. `../tools/iebus/iebus_decode.py
+--messages` joins them, checks the HU's checksum and unpacks class-`0x60` text; the synth
+builds split messages (`--message ... --ganet`) and the self-test covers it.
 
 For other Honda/Acura units that do use a µPD6708, the host command codes are: `INIT` 0000,
 `SETSA` 0001 (set slave address), `MREQ1` 0010, `MREQ2` 0011 (master request — broadcast +

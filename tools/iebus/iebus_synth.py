@@ -24,6 +24,7 @@ Usage:
   python3 -I iebus_synth.py --selftest
   python3 -I iebus_synth.py --demo out.csv [--analog] [--noise 0.004] [--rate 200000]
   python3 -I iebus_synth.py out.csv --frame MASTER:SLAVE:CTRL:hexbytes [--frame ...]
+  python3 -I iebus_synth.py out.csv --message MASTER:SLAVE:CTRL:hexbytes [--ganet] [--mode N]
 Options:
   --analog         write volts (two columns, BUS+/BUS-) instead of a 0/1 column
   --pulses         write a "duration_us,level" pulse list (the ESP32/RMT shape);
@@ -35,6 +36,11 @@ Options:
   --noise V        gaussian noise amplitude, analog mode only
   --broadcast      emit the frames as broadcast (no acknowledge bits)
   --jitter PCT     random per-period jitter, percent (default 0)
+  --message SPEC   one MESSAGE, split into frames at the mode's per-frame maximum (16 bytes
+                   in mode 0): the first frame's length field is the whole message, each
+                   later frame's is the bytes still to come
+  --ganet          append the sasanqua HU's GA-Net checksum byte to each --message
+  --mode N         0/1/2, per-frame data cap for --message (default 0)
 """
 import csv, math, random, sys
 
@@ -47,8 +53,34 @@ def parity_even(value, nbits):
     return bin(value & ((1 << nbits) - 1)).count("1") & 1
 
 
-def frame_bits(master, slave, control, data, broadcast=False):
-    """Bit list after the start bit, per Fig. 2-1. ACK bits are driven to 0 (= ACK)."""
+MODE_MAX_BYTES = {0: 16, 1: 32, 2: 128}
+
+
+def ganet_checksum(master, slave, body, broadcast=False):
+    """Last byte of every GA-Net message the sasanqua HU builds (disp_frame_build 0xa7f60;
+    the same sum verifies received messages). body = the message WITHOUT the checksum.
+    sum = (0x8F unicast | 0x0F broadcast) + L + sum(body) + swap(master) + swap(slave),
+    L = len(body) + 1, swap(a) = (a >> 4) + (a << 4) on the 12-bit address, all mod 256."""
+    def swap(a):
+        return ((a >> 4) + ((a & 0xF) << 4)) & 0xFF
+    s = (0x0F if broadcast else 0x8F) + len(body) + 1 + sum(body) + swap(master) + swap(slave)
+    return s & 0xFF
+
+
+def split_message(master, slave, control, data, mode=0):
+    """One message -> frames (master, slave, control, chunk, length_field)."""
+    cap = MODE_MAX_BYTES[mode]
+    out, k = [], 0
+    while k < len(data):
+        out.append((master, slave, control, data[k:k + cap], len(data) - k))
+        k += cap
+    return out
+
+
+def frame_bits(master, slave, control, data, broadcast=False, length=None):
+    """Bit list after the start bit, per Fig. 2-1. ACK bits are driven to 0 (= ACK).
+    length = the length FIELD (defaults to len(data); a split message's first frame
+    carries the whole message length)."""
     bits = []
 
     def push(value, nbits):
@@ -72,7 +104,7 @@ def frame_bits(master, slave, control, data, broadcast=False):
         # There is no encoding for "no data bytes", so an empty data field is not a
         # representable frame. (A read control code leaves length+data to the slave.)
         raise ValueError("IEBus has no zero-length encoding: 0x00 means 256 bytes")
-    length = len(data) & 0xFF                     # 256 bytes would be written as 0x00
+    length = (len(data) if length is None else length) & 0xFF   # 256 -> 0x00
     push(length, 8)
     bits.append(parity_even(length, 8))
     if not broadcast:
@@ -98,9 +130,11 @@ def waveform(frames, unit_us=U_DEFAULT_US, start_u=4, gap_u=40,
         runs.append((level, d))
 
     emit(0, gap_u)
-    for (master, slave, control, data) in frames:
+    for fr in frames:
+        master, slave, control, data = fr[:4]
+        length = fr[4] if len(fr) > 4 else None
         emit(0, start_u)                          # start bit: long low
-        for b in frame_bits(master, slave, control, data, broadcast):
+        for b in frame_bits(master, slave, control, data, broadcast, length):
             emit(0, 1)                            # preparation period
             emit(1, 2 if b == 0 else 1)           # sync (+ data, when the bit is 0)
             if b == 1:
@@ -221,8 +255,65 @@ def selftest():
             else:
                 print("ok   %s, jitter %.0f%%: %d/%d frames exact, U=%.1f us (%.1f%% err)"
                       % (label, jit, len(got), len(DEMO), cal["unit"] * 1e6, u_err))
+    fails += selftest_messages(D)
     print("\n%s" % ("ALL PASS" if not fails else "%d FAILURE(S)" % fails))
     return 1 if fails else 0
+
+
+def ganet_text_message(page, logical_dev, field, chunk, text, rec=(0x00, 0x00, 0x00)):
+    """A class-0x60 text message as ganet_text_sender (0xacf70) builds it, minus the
+    checksum: 8 header bytes + 16 text bytes pre-filled 0xFF."""
+    t = list(text[:16]) + [0xFF] * (16 - len(text[:16]))
+    return [0x60, page, logical_dev, 0x00] + list(rec) + [field | (chunk << 4)] + t
+
+
+def selftest_messages(D):
+    """Multi-frame messages: split -> waveform -> decode -> reassemble -> checksum."""
+    fails = 0
+    hu, imid = 0x100, 0x131           # 0x131: a made-up iMID unit address
+    body = ganet_text_message(0x22, 0x01, 0x02, 0, b"Bohemian Rhapsod")
+    good = body + [ganet_checksum(hu, imid, body)]
+    bad = list(good); bad[12] ^= 0x01                 # one flipped text bit
+    ack = [0x80]; ack = ack + [ganet_checksum(hu, imid, ack)]
+    cases = [("25-byte text message, 2 frames", hu, imid, good, True),
+             ("same with one corrupted byte", hu, imid, bad, False),
+             ("2-byte reply {0x80, ck}", hu, imid, ack, True)]
+    for jit in (0.0, 4.0):
+        frames = []
+        for _, m, s, msg, _ok in cases:
+            frames += split_message(m, s, 0xF, msg, 0)
+        runs = waveform(frames, jitter_pct=jit)
+        t, triples = 0.0, []
+        for lvl, d in runs:
+            triples.append((lvl, t, d)); t += d
+        triples, _ = D.autopolarity(triples)
+        cal = D.calibrate(triples)
+        parsed = []
+        for b in D.frames_of_bits(triples, cal):
+            f = D.parse_best(b["bits"], 0, "auto")
+            if f and f.get("master") is not None:
+                f["t"] = b["t"]; parsed.append(f)
+        msgs = D.reassemble(parsed)
+        if len(parsed) != len(frames) or len(msgs) != len(cases):
+            print("FAIL messages jitter=%.0f%%: %d frames / %d messages, expected %d / %d"
+                  % (jit, len(parsed), len(msgs), len(frames), len(cases)))
+            fails += 1
+            continue
+        for (label, m, s, msg, ok), got in zip(cases, msgs):
+            problems = []
+            if (got["master"], got["slave"], got["data"]) != (m, s, msg):
+                problems.append("content differs")
+            if not got["complete"]:
+                problems.append("incomplete")
+            if D.ganet_checksum_ok(got) != ok:
+                problems.append("checksum %s" % ("rejected" if ok else "accepted"))
+            if problems:
+                print("FAIL %s, jitter %.0f%%: %s" % (label, jit, ", ".join(problems)))
+                fails += 1
+            else:
+                print("ok   %s, jitter %.0f%%: %d frame(s), checksum %s as expected"
+                      % (label, jit, got["frames"], "OK" if ok else "BAD"))
+    return fails
 
 
 def main(argv):
@@ -233,9 +324,10 @@ def main(argv):
         return selftest()
 
     opt = {"--rate": "200000", "--unit": str(U_DEFAULT_US), "--start-u": "4",
-           "--gap-u": "40", "--noise": "0", "--jitter": "0"}
+           "--gap-u": "40", "--noise": "0", "--jitter": "0", "--mode": "0"}
     flags = set()
     frames = []
+    messages = []
     out = None
     i = 1
     while i < len(argv):
@@ -250,7 +342,14 @@ def main(argv):
             frames.append((int(spec[0], 16), int(spec[1], 16), int(spec[2], 16),
                            list(bytes.fromhex(spec[3])) if spec[3] else []))
             i += 2
-        elif a in ("--analog", "--demo", "--broadcast", "--pulses"):
+        elif a == "--message":
+            spec = argv[i + 1].split(":")
+            if len(spec) != 4:
+                sys.exit("--message wants MASTER:SLAVE:CTRL:hexbytes")
+            messages.append((int(spec[0], 16), int(spec[1], 16), int(spec[2], 16),
+                             list(bytes.fromhex(spec[3]))))
+            i += 2
+        elif a in ("--analog", "--demo", "--broadcast", "--pulses", "--ganet"):
             flags.add(a)
             i += 1
         elif not a.startswith("--"):
@@ -267,10 +366,14 @@ def main(argv):
                 if not a.startswith("--") and a.endswith(".csv"):
                     out = a
                     break
+    for (m, s, c, d) in messages:
+        if "--ganet" in flags:
+            d = d + [ganet_checksum(m, s, d, broadcast="--broadcast" in flags)]
+        frames += split_message(m, s, c, d, int(opt["--mode"]))
     if not out:
         sys.exit("need an output .csv path")
     if not frames:
-        sys.exit("no frames: pass --demo or one or more --frame specs")
+        sys.exit("no frames: pass --demo, --frame or --message")
 
     runs = waveform(frames, unit_us=float(opt["--unit"]),
                     start_u=float(opt["--start-u"]), gap_u=float(opt["--gap-u"]),
@@ -288,9 +391,10 @@ def main(argv):
            else "analog volts (GA_BUS+/GA_BUS-)" if "--analog" in flags
            else "digital (comparator output)",
            float(opt["--unit"]), ", broadcast" if "--broadcast" in flags else ""))
-    for (m, s, c, d) in frames:
-        print("  master %03x -> slave %03x  control %X  %s" %
-              (m, s, c, bytes(d).decode("ascii", "replace") if d else "(no data)"))
+    for fr in frames:
+        m, s, c, d = fr[:4]
+        print("  master %03x -> slave %03x  control %X  len %-3s %s" %
+              (m, s, c, fr[4] if len(fr) > 4 else len(d), bytes(d).hex(" ")))
     return 0
 
 
