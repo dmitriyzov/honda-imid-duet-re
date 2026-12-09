@@ -191,84 +191,40 @@ FIRMWARE CROSS-REFERENCE to line the capture up against (from sasanqua RE):
   artwork. If NO such burst appears, the image is not on GA-Net after all (revisit).
 
 ==================================================================================
-TRACK B - FIRMWARE RE (honda-sasanqua-re repo; resume state)
+TRACK B - FIRMWARE RE (honda-sasanqua-re repo; current state 2026-12-09)
 ==================================================================================
-AUTHORITATIVE STATE: honda-sasanqua-re/docs/notes/SubCPU-DisplayTask-0x1d-which-wire
-  .txt (see ROUND 1/2/3). Also GaNet-MiconMsgLib-and-BusAgnostic.txt (main-CPU side).
-  Short version of what is MEASURED:
+AUTHORITATIVE: honda-sasanqua-re/docs/notes/SubCPU-DisplayTask-0x1d-which-wire.txt and
+  SubCPU-RTOS-Dispatch-Map.txt (sub-CPU), GaNet-MiconMsgLib-and-BusAgnostic.txt (main CPU).
+  Short version:
    - Main-CPU WinCE is bus-agnostic; all now-playing is a Resona notify to RN_GADISP
-     (part 0x36) on the V850 sub-CPU, which alone picks + drives the iMID wire.
-   - Sub-CPU UART HAL (FUN_0008c346) fully decoded: 4 async UARTs (A0 8N1, A1 8E1-or
-     -8N1, A2 8E1-fast, A3 8N1) + 2 CSIB clocked-serial links (@0xFFFFFD90/FDB0).
-   - UARTA1 = the only slow-8E1 (DUET-format, 19200 8E1) channel, BUT it is DEAD CODE
-     in this build (no caller passes channel 7; A1 regs written only in the unreached
-     case). So the DUET capability exists in the shared driver but this variant never
-     turns it on / wires it out. "Revive DUET" = firmware patch + unknown pin, a long
-     thread, NOT a config flip. (callt in this image is pure compiler prolog/epilog
-     glue, not dispatch - corrected in ROUND 3.)
-   - GA-Net = IEBus, NOT any UARTA. It is a non-UART path: the CSIB links + framed
-     engine (0xa5xxx, length-prefixed + op-0xb ACK readback) or bit-bang helpers
-     (FUN_0008dcca/dd28/dd5c). CAVEAT: Honda GA-Net HUs often use an EXTERNAL IEBus
-     controller chip over a serial link, so the bit-level framing may live in that
-     chip, not in this image.
+     (part 0x36) on the V850 sub-CPU, which alone drives the iMID wire.
+   - Sub-CPU display path (MEASURED except the last same-module hop): GADISP (task 0x0b)
+     -> display transport (task 0x1d) -> disp_frame_build (own address 0x100, destination
+     0x1ff broadcast or 0x100+n = IEBus-style 12-bit addressing) -> serial_hal channel 3
+     -> clocked-serial block CSIB @0xFFFFFDB0. That block driving the GA-Net controller is
+     INFERRED from the addressing.
+   - The other clocked-serial links are not GA-Net: CSIB @0xFFFFFDA0 (channel 2, task 0x35)
+     carries the radio-tuner session; CSIB @0xFFFFFD90 is channel 1.
+   - UARTA1, the only slow-8E1 (DUET-format) channel, is never used by this build, and the
+     display-audio iMID variant has no DUET pins: no native DUET output.
+   - The HU's clock goes to the cluster on B-CAN (0x16F97D54), not GA-Net.
+   - uPD6708 implication: the controller does IEBus framing in hardware; the host writes a
+     command register (INIT/SETSA/MREQ1/MREQ2/...) and a 4-byte TX FIFO over a 3-line
+     clocked serial. serial_hal's op 0x10 (command byte) vs op 9 (data byte) matches that.
+     So static RE yields the MESSAGE CATALOG (payloads handed to MREQ1/MREQ2), not the wire
+     timing. Signature to look for: SETSA then MREQ1 with control 0xF (write data) or 0xE
+     (write command). Cheapest confirmation of the part: read the chip markings near HU
+     connector D (D1 GA BUS-, D7 GA BUS+).
+   - Next static step: read task1d_display_link / disp_link_process / disp_frame_build in the
+     decompile dump (firmware/analysis/decomp/crv-bcan/SYS_INF_subcpu.bin.c) for the frame
+     layout. Track A (a capture) still gives the same catalog faster.
 
-   - THE CAVEAT IS NOW A CONCRETE LEAD (2026-12-05, from the uPD6708 datasheet).
-     The uPD6708 is not a transceiver, it is a PROTOCOL CONTROLLER: framing, parity,
-     ACKs and arbitration all happen in hardware, and the host MCU drives it over a
-     THREE-LINE CLOCKED SERIAL (SCK, SO, SI), MSB FIRST, writing a command register
-     + a 4-BYTE transmit FIFO and reading a 20-BYTE receive FIFO, with an IRQ line.
-     That is a shape match for what the sub-CPU RE already found: the GA-Net
-     candidates there are the CSIB CLOCKED-SERIAL blocks (ch1 @0xFFFFFD90,
-     ch2/3 @0xFFFFFDB0) - NOT a UART - and the 0xa5xxx framed engine on CSIB ch2
-     does length-prefixed TX with an op-0xb ACK readback, which is what talking to
-     this chip looks like. Host command codes to hunt for as 4-bit fields / byte
-     constants in that engine:
-        0000 INIT   (set own address + condition code)
-        0001 SETSA  (set slave address to talk to)
-        0010 MREQ1  (master request: params are broadcast+control bits, then the
-                     data byte COUNT, then the first TWO data bytes)
-        0011 MREQ2  (continue as master - how a >4-byte message is fed through the
-                     4-byte FIFO, so expect MREQ1 then repeated MREQ2)
-        0100 ABORT  0101 SETSD (slave data)  0110 GETSTA  0111 SETREV
-     A SETSA immediately followed by MREQ1 whose 2nd parameter byte is 0xF or 0xE
-     (write data / write command) is the signature of a now-playing transmission.
-     CONFIRM THE PART FIRST, CHEAPLY: this is a BOARD-LEVEL question, not a firmware
-     one. Open the display-audio HU and read the markings near the GA-Net connector
-     pins (D1/D7 on the 12P connector D). A uPD6708 / HA12240 / any 16-pin NEC part
-     on those traces settles it in one minute. StockRadio-Hardware-IDs.txt is the
-     precedent for this kind of chip inventory (but it covers the SCREENLESS radio,
-     not this HU).
-     WHAT THIS MEANS FOR TRACK B, AND IT IS THE IMPORTANT PART: if the HU uses a
-     uPD6708-class controller then THE IEBUS BIT FRAMING IS NOT IN THE FIRMWARE
-     IMAGE AT ALL - it is in that chip. No amount of static RE will yield bit
-     timings or the wire format, because the firmware only ever says "write these
-     command bytes to a serial port". Static RE could still recover the MESSAGE
-     CATALOG (the payload bytes handed to MREQ1/MREQ2), which is the part we
-     actually want - but it CANNOT confirm the wire format, and Track A gets the
-     catalog faster anyway. This strengthens "do Track A first", it does not
-     replace it.
-
-HOW TO RUN THE GHIDRA RE (reproducible; scripts now committed):
-  Image (NOT in any repo): ~/Documents/CR-V Radio/firmware/analysis/MEF_sections/
-    SYS_INF_subcpu.bin  loaded as V850:LE:32:default, VA = file offset + 0x14d00.
-  Project: ~/Documents/CR-V Radio/firmware/GhidraProjects/crv-bcan (program
-    SYS_INF_subcpu.bin). Ghidra 12.1.3 in ~/Downloads + Temurin JDK 25.
-  Scripts: honda-sasanqua-re/tools/ghidra/ (committed). Invoke headless:
-    export JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home
-    ~/Downloads/ghidra_12.1.3_PUBLIC/support/analyzeHeadless \
-      "<firmware>/GhidraProjects" crv-bcan -process SYS_INF_subcpu.bin -noanalysis \
-      -scriptPath "<firmware>/GhidraScripts" -postScript <Script>.java <out> [args]
-    Key scripts: DecompAt(out,addrs) DisasmRange(out,start,end) Callers(out,addrs)
-      SfrByFunc(out) ChannelScan(out,halEntryAddr) CalltSolve(out). See tools/ghidra/
-      README.md. NOTE: most functions are callt THUNKS - decompile the real body.
-
-THE WALL + how to break it IF you pursue Track B:
-  Climbing from any physical driver to its driving task dead-ends in RTOS dispatch
-  (function-pointer / mailbox; single thunk callers). To bind "display task 0x1d ->
-  physical GA-Net driver" you must reconstruct the RTOS task/mailbox table (task id
-  -> task-body fn -> its driver + channel). This is a real sub-project and may still
-  bottom out at "sends bytes to an external IEBus chip." A real capture (Track A)
-  short-circuits all of this by showing the actual wire, so do Track A first.
+HOW TO RUN THE GHIDRA RE (reproducible)
+  Rebuild the fully annotated sub-CPU program with
+    honda-sasanqua-re/tools/ghidra/rebuild-crv-bcan.sh
+  and query the pre-decompiled dump with rg. Details and the two headless traps (run from
+  the script directory; never AnalyzeAll after FixCA850Glue): honda-sasanqua-re/tools/
+  ghidra/README.md.
 
 ==================================================================================
 DECISION TREE
