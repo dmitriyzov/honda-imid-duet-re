@@ -200,21 +200,25 @@ acknowledges and arbitration in hardware, and the host microcontroller reaches i
 **three-line clocked serial interface (SCK, SO, SI), MSB first**, writing commands into a
 command register plus a 4-byte transmit FIFO and reading a 20-byte receive FIFO.
 
-That is a *shape* match for what the head unit's sub-CPU firmware shows — the GA-Net candidates
-there are the **CSIB clocked-serial blocks**, not any UART, and a length-prefixed framed engine
-with an acknowledge readback sits on one of them. Treat that as **suggestive, not established**:
-a clocked serial link with length-prefixed framing describes plenty of chips, and nobody has yet
-read the part number off the board. It does tell you what to grep for, though. The host command
-codes: `INIT` 0000, `SETSA` 0001 (set slave address), `MREQ1`
-0010, `MREQ2` 0011 (master request — the parameter bytes are broadcast+control bits, then the
-byte count, then the first two data bytes), `ABORT` 0100, `SETSD` 0101 (set slave data),
-`GETSTA` 0110, `SETREV` 0111.
+**This head unit does not use one.** Its V850 sub-CPU has an IEBus controller on chip and
+drives it directly through memory-mapped registers (own address, slave address, control,
+length, data; `0xFFFFF360`..), so the bit framing is in V850 silicon and the firmware hands it
+whole messages. The message layout is read out of the firmware: master `0x100`, slave
+`0x100+n` or broadcast `0x1FF`, control `0xF`, then a Honda header (class, page, logical
+device, flags, opcode), arguments and an 8-bit checksum as the last byte. Track text is
+class-`0x60` messages of 25 bytes carrying 16 bytes of one field each; page `0x22` is the iPod
+screen. Details, the checksum formula and what a first capture should show:
+`honda-sasanqua-re/docs/notes/SubCPU-DisplayTask-0x1d-which-wire.txt`. A capture still has to
+supply the field numbers (title/artist/album), the text encoding and the iMID's own address.
 
-The consequence for reverse engineering is the thing to keep hold of: **if the head unit uses a
-µPD6708-class controller, the IEBus bit framing is not in the firmware image at all** — it is in
-that chip. The firmware would only ever show "write these command bytes to a serial port", so no
-amount of static analysis will produce bit timings, and the message catalog has to come off the
-wire. See `../docs/notes/GA-Net-HANDOFF.txt` (Track B) for where that search stands.
+Messages can be longer than the 16 data bytes a mode-0 frame carries (the firmware builds up
+to 31). The controller splits such a message across frames, so a decoder has to reassemble
+before checking the checksum.
+
+For other Honda/Acura units that do use a µPD6708, the host command codes are: `INIT` 0000,
+`SETSA` 0001 (set slave address), `MREQ1` 0010, `MREQ2` 0011 (master request — broadcast +
+control bits, byte count, first two data bytes), `ABORT` 0100, `SETSD` 0101 (set slave data),
+`GETSTA` 0110, `SETREV` 0111.
 
 ## How to listen to it
 
@@ -362,9 +366,8 @@ The link layer is solved and tooled. Honda's *message catalog* is not published 
   resistors, so it needs no comparator and no external transceiver. Layers 1 and 2 in hardware,
   **33-byte TX / 40-byte RX FIFOs** (versus the µPD6708's 4 / 20), three- or two-wire serial to
   the host, 16-pin SOP, 5 V, 6 or 6.29 MHz crystal, modes **0 and 1 only** (no mode 2 —
-  consistent with Honda being mode 0 at ~3.9 Kbps). **Its host serial is LSB-first**, where the
-  µPD6708's is MSB-first; that difference is a usable signature when hunting the GA-Net port in
-  head-unit firmware. It is obsolete (Rochester lists it so) but broker stock exists around
+  consistent with Honda being mode 0 at ~3.9 Kbps). Its host serial is LSB-first (the µPD6708's
+  is MSB-first). It is obsolete (Rochester lists it so) but broker stock exists around
   $2.50–$3.75; not an Amazon part, and broker supply carries counterfeit risk.
 - [sigrok's IEBus page](https://sigrok.org/wiki/Protocol_decoder:Iebus) — **the hardware is the
   value here.** Its [schematic](https://sigrok.org/wimg/4/43/Iebus-sniffer.png) is public domain

@@ -18,9 +18,9 @@ ADDED LATER THE SAME DAY (so a resuming reader knows what is new):
   * The timing contradiction in the old notes is RESOLVED, not papered over: mode 0
     is ~163 us/bit AND "approx 3.9 Kbps", because that kbit/s figure is the PAYLOAD
     rate at maximum frame size. Both numbers were right. See ga-net.md.
-  * Track B's "maybe an external IEBus chip" caveat is now a concrete, cheap test
-    (read the markings on the HU board) with a real consequence either way. See
-    TRACK B.
+  * Track B (firmware) has read the message layout off the HU: on-chip IEBus
+    controller, Honda header, checksum, class-0x60 text messages. A capture now has a
+    prediction to check against. See TRACK B.
   * STILL TRUE AND STILL THE POINT: not one GA-Net byte has been observed on this
     car. Everything below Track A is preparation, and Track A is unblocked.
 
@@ -198,26 +198,27 @@ AUTHORITATIVE: honda-sasanqua-re/docs/notes/SubCPU-DisplayTask-0x1d-which-wire.t
   Short version:
    - Main-CPU WinCE is bus-agnostic; all now-playing is a Resona notify to RN_GADISP
      (part 0x36) on the V850 sub-CPU, which alone drives the iMID wire.
-   - Sub-CPU display path (MEASURED except the last same-module hop): GADISP (task 0x0b)
-     -> display transport (task 0x1d) -> disp_frame_build (own address 0x100, destination
-     0x1ff broadcast or 0x100+n = IEBus-style 12-bit addressing) -> serial_hal channel 3
-     -> clocked-serial block CSIB @0xFFFFFDB0. That block driving the GA-Net controller is
-     INFERRED from the addressing.
-   - The other clocked-serial links are not GA-Net: CSIB @0xFFFFFDA0 (channel 2, task 0x35)
-     carries the radio-tuner session; CSIB @0xFFFFFD90 is channel 1.
+   - The sub-CPU drives GA-Net with its ON-CHIP IEBus controller (registers @0xFFFFF360:
+     own address, slave address, control, length, data). There is no external IEBus
+     protocol chip, so reading board markings near connector D would show a bus
+     driver/receiver at most. The clocked-serial blocks (CSIB @FD90/FDA0/FDB0) are other
+     device links, not GA-Net.
+   - MESSAGE LAYOUT, read from the firmware (MEASURED):
+       master 0x100 (HU) -> slave 0x100+n or broadcast 0x1FF, control 0xF
+       data: [class][page/sub][logical device][flags][..][opcode][args..][checksum]
+       checksum = (0x8F unicast | 0x0F broadcast) + L + sum(data) + swap(0x100) + swap(dest),
+                  swap(a) = ((a>>4) + (a<<4)) & 0xFF, 8-bit
+       reply = {0x80, checksum}
+       track text = class 0x60 (0x68), 25 bytes: page (0x22 iPod, 0x23 BTA, 0x34 CarPlay),
+                    logical device (displays 0x01/0x11/../0x61), byte 7 = field | chunk<<4,
+                    then 16 bytes of the field (pre-filled 0xFF). Max 32 bytes per field.
+     Messages run up to 31 data bytes; in mode 0 the controller splits them across 16-byte
+     frames, so the decoder must reassemble before checking the checksum.
+   - STILL NEEDS A CAPTURE: which field number is title/artist/album, the text encoding,
+     the iMID's unit address (n) and logical devices, and the bus mode on this car.
    - UARTA1, the only slow-8E1 (DUET-format) channel, is never used by this build, and the
      display-audio iMID variant has no DUET pins: no native DUET output.
    - The HU's clock goes to the cluster on B-CAN (0x16F97D54), not GA-Net.
-   - uPD6708 implication: the controller does IEBus framing in hardware; the host writes a
-     command register (INIT/SETSA/MREQ1/MREQ2/...) and a 4-byte TX FIFO over a 3-line
-     clocked serial. serial_hal's op 0x10 (command byte) vs op 9 (data byte) matches that.
-     So static RE yields the MESSAGE CATALOG (payloads handed to MREQ1/MREQ2), not the wire
-     timing. Signature to look for: SETSA then MREQ1 with control 0xF (write data) or 0xE
-     (write command). Cheapest confirmation of the part: read the chip markings near HU
-     connector D (D1 GA BUS-, D7 GA BUS+).
-   - Next static step: read task1d_display_link / disp_link_process / disp_frame_build in the
-     decompile dump (firmware/analysis/decomp/crv-bcan/SYS_INF_subcpu.bin.c) for the frame
-     layout. Track A (a capture) still gives the same catalog faster.
 
 HOW TO RUN THE GHIDRA RE (reproducible)
   Rebuild the fully annotated sub-CPU program with
