@@ -558,8 +558,8 @@ def print_messages(frames, limit):
         line = "%-12.6f %03x  %03x  %X   %-4d %-6s %s" % (
             m["t"], m["master"], m["slave"] or 0, m["control"] or 0, m["total"], ck, hexs(d))
         if len(d) >= 9 and d[0] in (0x60, 0x68):
-            line += "\n%14stext: page %02x  ldev %02x  field %x chunk %d  %r" % (
-                "", d[1], d[2], d[7] & 0xF, d[7] >> 4, ascii_of(d[8:-1]).rstrip("."))
+            line += "\n%14stext: page %02x  ldev %02x  field %02x  line %x chunk %d  %r" % (
+                "", d[1], d[2], d[5], d[7] & 0xF, d[7] >> 4, ascii_of(d[8:-1]).rstrip("."))
         print(line)
     if len(msgs) > limit:
         print("... %d more messages" % (len(msgs) - limit))

@@ -32,7 +32,7 @@ patched to report as iPod (the sibling **honda-sasanqua-re** repo's masquerade).
   on-chip IEBus controller as class-`0x60` messages, 16 bytes of a field each, page `0x22` for
   iPod (read from the firmware; layout and checksum in honda-sasanqua-re
   `docs/notes/SubCPU-DisplayTask-0x1d-which-wire.txt`). No GA-Net byte has been captured on the
-  car yet; that capture fills in field numbers, text encoding and the iMID's address. Front end
+  car yet; that capture shows which field ID (`0xB8`–`0xBF`) is title, artist and album, the text encoding and the iMID's address. Front end
   and decoder: [../reference/ga-net.md](../reference/ga-net.md), `../tools/iebus/`.
 - **B_CAN — the clock, not text.** Measured: the head unit sends three messages on B_CAN and
   none carries track text (honda-sasanqua-re `docs/notes/BCAN-RESULT-no-text-on-bcan.txt`). One

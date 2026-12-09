@@ -260,18 +260,19 @@ def selftest():
     return 1 if fails else 0
 
 
-def ganet_text_message(page, logical_dev, field, chunk, text, rec=(0x00, 0x00, 0x00)):
+def ganet_text_message(page, logical_dev, field_id, chunk, text, screen=0x00, line=0):
     """A class-0x60 text message as ganet_text_sender (0xacf70) builds it, minus the
-    checksum: 8 header bytes + 16 text bytes pre-filled 0xFF."""
+    checksum: 8 header bytes + 16 text bytes pre-filled 0xFF. field_id = byte 5 (iPod
+    0xB8/0xB9/0xBA/0xBD/0xBE/0xBF); byte 7 = line | chunk << 4."""
     t = list(text[:16]) + [0xFF] * (16 - len(text[:16]))
-    return [0x60, page, logical_dev, 0x00] + list(rec) + [field | (chunk << 4)] + t
+    return [0x60, page, logical_dev, 0x00, screen, field_id, 0x00, line | (chunk << 4)] + t
 
 
 def selftest_messages(D):
     """Multi-frame messages: split -> waveform -> decode -> reassemble -> checksum."""
     fails = 0
     hu, imid = 0x100, 0x131           # 0x131: a made-up iMID unit address
-    body = ganet_text_message(0x22, 0x01, 0x02, 0, b"Bohemian Rhapsod")
+    body = ganet_text_message(0x22, 0x01, 0xB8, 0, b"Bohemian Rhapsod")
     good = body + [ganet_checksum(hu, imid, body)]
     bad = list(good); bad[12] ^= 0x01                 # one flipped text bit
     ack = [0x80]; ack = ack + [ganet_checksum(hu, imid, ack)]

@@ -207,9 +207,9 @@ whole messages. The message layout is read out of the firmware: master `0x100`, 
 `0x100+n` or broadcast `0x1FF`, control `0xF`, then a Honda header (class, page, logical
 device, flags, opcode), arguments and an 8-bit checksum as the last byte. Track text is
 class-`0x60` messages of 25 bytes carrying 16 bytes of one field each; page `0x22` is the iPod
-screen. Details, the checksum formula and what a first capture should show:
+screen, and byte 5 is the field ID (iPod `0xB8`/`0xB9`/`0xBA`/`0xBF`, plus `0xBD`/`0xBE`). Details, the checksum formula and what a first capture should show:
 `honda-sasanqua-re/docs/notes/SubCPU-DisplayTask-0x1d-which-wire.txt`. A capture still has to
-supply the field numbers (title/artist/album), the text encoding and the iMID's own address.
+supply which field ID is title, artist and album, the text encoding and the iMID's own address.
 
 Messages can be longer than the 16 data bytes a mode-0 frame carries (the firmware builds up
 to 31). The controller splits such a message across frames: the first frame's length field is
@@ -262,47 +262,62 @@ believing any byte.
 > stuck.** The ESP32 needs that comparator regardless, because its 3.3 V CMOS inputs are every
 > bit as blind to 120 mV as the analyzer is.
 
-### The comparator, as actually published
+### The comparator to build
 
-[sigrok's IEBus sniffer schematic](https://sigrok.org/wimg/4/43/Iebus-sniffer.png) (public
-domain, uploader *Enki*) is the shortest path from the bare pair to a digital capture. One
-section of an **LM339** quad comparator, four resistors:
+Start from [sigrok's IEBus sniffer schematic](https://sigrok.org/wimg/4/43/Iebus-sniffer.png)
+(public domain, uploader *Enki*): one section of an **LM339** quad comparator with `BUS+` on
+`IN1+` and `BUS−` on `IN1−`. Its pin numbers are right (OUT1=2, V+=3, IN1−=4, IN1+=5, GND=12),
+but **as published its threshold is 0 mV**. An idle IEBus pair sits at about 0 mV differential,
+so at idle the output is decided by the LM339's offset (a few mV) and noise. Build this
+version instead, which puts the threshold between the spec levels (≤ 20 mV idle, ≥ 120 mV
+dominant) and adds hysteresis:
 
 | Part | Value | Connection |
 |---|---|---|
-| R1 | 120 Ω | `BUS+` to `BUS−`, at the connector — **termination** |
-| R2 | 180 Ω | `BUS+` to LM339 pin 5 (IN1+) |
-| R3 | 180 Ω | `BUS−` to LM339 pin 4 (IN1−) |
-| R4 | 10 kΩ | LM339 pin 2 (OUT1) up to the pull-up rail |
-| — | — | LM339 pin 3 = V+, pin 12 = GND |
+| U1 | LM339 (DIP-14) | one section used |
+| R2 | 10 kΩ | `BUS+` (`A27`) to pin 5 (IN1+) |
+| R3 | 10 kΩ | `BUS−` (`A11`) to pin 4 (IN1−) |
+| Rb | 390 kΩ | pin 4 (IN1−) to +5 V: biases the threshold up by ~62 mV |
+| Rf | 1 MΩ | pin 2 (OUT1) to pin 5 (IN1+): hysteresis |
+| R4 | 10 kΩ | pin 2 (OUT1) up to **3.3 V** (the capture device's logic level) |
+| C1 | 100 nF | pin 3 to pin 12, close to the chip |
+| — | — | pin 3 = **+5 V**, pin 12 = GND (chassis, shared with the capture device) |
+| — | — | unused sections: tie their inputs to GND (pins 6, 7, 8, 9, 10, 11) |
 
-Pin 2 is the capture point, and it is a plain TTL line — one logic-analyzer channel, grounds
-tied. Pin numbers check out against the real LM339 pinout (OUT1=2, V+=3, IN1−=4, IN1+=5,
-GND=12). Note what the design does **not** have: **no trimpot, no offset network.** It compares
-`BUS+` against `BUS−` at approximately zero volts and relies on the bus itself being either
-≤20 mV or ≥120 mV. Simpler than a biased-threshold design, at the cost of having no threshold
-to sweep if it does not work first time.
+**No 120 Ω across the bus.** The car's modules already terminate it, and NEC's reference
+circuit has one terminator per bus, not per node (below).
 
-Two deltas for a car, as opposed to the bench this was presumably drawn for:
+Thresholds (computed; not yet bench-tested), over the datasheet's common-mode range:
 
-- **Fit R1 last, or not at all.** 120 Ω across a live vehicle bus is a load, and the real
-  modules already terminate it — the same trap as `R120` on the CAN rig, which this project
-  deliberately leaves open. Nothing else in the circuit needs R1: the bus drives the
-  differential, and the comparator inputs are high-impedance behind R2/R3.
-- **Pull R4 up to 3.3 V, not 5 V,** if the capture device is 3.3 V logic (this project's FX2
-  clone is, and cheap clones often wire the chip straight to the header). The output is
-  open-collector, so the pull-up rail sets the logic-high level independently of V+ — keep
-  **V+ at 5 V**, because that is what buys the input common-mode headroom.
+| Common mode | Output goes high at | Output drops low at |
+|---|---|---|
+| 2.25 V | +91 mV | +59 mV |
+| 2.50 V | +87 mV | +55 mV |
+| 2.75 V | +84 mV | +51 mV |
+
+Both sit well inside the 20–120 mV gap. The bias and hysteresis resistors push about 6 µA into
+the bus, which is negligible. 10 kΩ inputs are fine at IEBus speed (a bit period is ~160 µs).
+Output high = dominant (logic 0); the decoder finds the polarity itself.
+
+PITFALLS
+- **The plain sigrok circuit has no idle threshold** (above). It may appear to work on a bench
+  where the LM339's offset happens to fall the right way, and then chatter in the car.
+- **Hysteresis must be computed against the common mode, not ground.** Feedback from the
+  output moves `IN1+` relative to ~2.5 V, not relative to 0 V. A "3.3 V × Rs / (Rf + Rs)"
+  estimate with Rs = 180 Ω gives Rf ≈ 22 kΩ, which really pulls `IN1+` about 20 mV *down* when
+  the output is low and only ~5 mV up when it is high. That leaves the release point below 0 mV,
+  so the output stays high on an idle bus. With 10 kΩ inputs and the 390 kΩ bias, 1 MΩ is right.
+- **V+ stays at 5 V** (it sets the 0–3.5 V input common-mode window); the open-collector output
+  takes its logic-high level from R4's rail, so R4 goes to 3.3 V for an ESP32 or a 3.3 V analyzer.
 
 **RESOLVED 2026-12-09 — the common-mode voltage no longer needs measuring.** The
 **µPD72042B** datasheet (NEC, S13990EJ3V0DS, Aug 2002) specifies it: `VOCOM = 1/2 VDD ± 0.25 V`,
 so a 5 V node holds the pair at **2.25–2.75 V**. That is comfortably inside an LM339's
-0 V to `V+ − 1.5 V` = 3.5 V input window, so **V+ = 5 V is correct and the 12 V variant of this
-circuit is unnecessary.** The receiver side of the same table also confirms the two levels this
+0 V to `V+ − 1.5 V` = 3.5 V input window, so **V+ = 5 V is correct and no 12 V variant is
+needed.** The receiver side of the same table also confirms the two levels this
 file has been quoting — `VIH = 120 mV` min, `VIL = 20 mV` max — and adds a third number nobody
 had: **`VIHYS = 25 mV` typical input hysteresis.** Real IEBus receivers ignore differential
-wobble below 25 mV; the LM339 circuit below has **no hysteresis at all**, which is its one
-substantive deviation from the silicon (see the hysteresis note after the table).
+wobble below 25 mV; the comparator above has about 32 mV of hysteresis, in the same spirit.
 
 ### Where sigrok's resistor values actually come from
 
@@ -312,19 +327,12 @@ gives exactly:
 - **protective resistor `RS` = 180 Ω ± 5 %** — in series on each leg, one pair per node
 - **terminating resistor `RL` = 120 Ω ± 5 %** — one per *bus*, not per node
 
-sigrok's schematic is that figure with the µPD72042B swapped for an LM339 comparator. So R2/R3
-= 180 Ω are the per-node series resistors a sniffer legitimately needs, and **R1 = 120 Ω is the
-bus's single terminator, which a car already has.** Omitting R1 is therefore confirmed by the
-datasheet rather than merely argued by analogy to the CAN rig. Two further cautions from the
+sigrok's schematic is that figure with the µPD72042B swapped for an LM339 comparator: 180 Ω
+series resistors per node, plus a 120 Ω terminator that belongs to the *bus*, which a car
+already has. A listen-only sniffer can use larger series resistors (10 kΩ above) since it
+never drives the bus. Two further cautions from the
 same page, worth honouring on a car: **do not put inductive parts in the bus line**, and total
 bus capacitance between BUS+ and BUS− must stay under **8000 pF** at a 6 MHz node clock.
-
-**Adding the missing hysteresis.** If the comparator chatters on an idle bus, feed a resistor
-back from the LM339's output (pin 2) to its `IN1+` (pin 5). With a 3.3 V pull-up rail and the
-180 Ω series resistor at the input, the injected offset is `3.3 V × 180 / (Rf + 180)`, so
-**Rf ≈ 22 kΩ** reproduces the silicon's 25 mV. Note for the record that an earlier suggestion of
-**1 MΩ in this position was wrong by a factor of about 40** — it yields ~0.6 mV and does
-nothing.
 
 ### Decoding what you captured
 

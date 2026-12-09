@@ -73,24 +73,19 @@ INSTRUMENT -- READ THIS BEFORE BUYING OR WIRING ANYTHING.
      hardware - it is NOT the route here.
   Order of attack for THIS rig (cheapest first):
   1. DMM, FREE, DO THIS FIRST. GA BUS+ (D7) and GA BUS- (D1) to chassis at ACC. Confirms the pins are
-     the right ones and alive (not stuck at 0 V or 12 V), and gives you the
-     COMMON-MODE voltage, which both later steps need and which is currently
-     UNKNOWN. If it falls outside 0-3.3 V the ESP32 front end needs a divider.
-  2. BUILD THE PUBLISHED COMPARATOR. sigrok has a public-domain IEBus sniffer
-     schematic -- https://sigrok.org/wimg/4/43/Iebus-sniffer.png -- so there is no
-     need to improvise one. One section of an LM339 quad comparator plus four
-     resistors; full table, pin numbers and the two car-specific deltas are in
-     reference/ga-net.md under "The comparator, as actually published". The deltas,
-     because they matter: FIT R1 (120 ohm) LAST OR NOT AT ALL (termination across a
-     live vehicle bus -- same trap as R120 on the CAN rig, which we leave open), and
-     PULL R4 UP TO 3.3 V not 5 V when feeding 3.3 V logic, keeping V+ at 5 V for the
-     input common-mode headroom. Output is a plain TTL line: one logic-analyzer
-     channel, or an ESP32 GPIO. NOTE: the sigrok DECODER is not in mainline
+     the right ones and alive (not stuck at 0 V or 12 V). Expect both near
+     2.25-2.75 V (the uPD72042B datasheet's common mode). Anything outside 0-3.5 V
+     is outside the LM339's input range: stop and find out why.
+  2. BUILD THE BIASED LM339 COMPARATOR in reference/ga-net.md ("The comparator to
+     build"): one LM339 section, 10k inputs, 390k bias, 1M hysteresis, 10k pull-up to
+     3.3 V, V+ at 5 V, NO 120 ohm terminator. It is sigrok's public-domain schematic
+     with a threshold added -- as published that one compares at 0 mV, which is where
+     an idle IEBus pair sits. Output: one logic-analyzer channel or an ESP32 GPIO. NOTE: the sigrok DECODER is not in mainline
      libsigrokdecode (verified) and its page documents mode 2 / 39 us -- Toyota, not
      Honda. Use tools/iebus/iebus_decode.py, which is mode-0 tested. So the circuit
      is borrowed; the software is ours.
-  2b. ESP32 + LM393 + a TRIMPOT on the comparator reference, ~$15, IF the fixed-
-     threshold design above comes up empty. This is the
+  2b. A TRIMPOT in place of the 390k bias (sweep the threshold), IF the design above
+     comes up empty. This is the
      REAL front end, not a throwaway test rig: the bridge needs it anyway, since the
      ESP32's 3.3 V CMOS GPIOs are exactly as blind to 120 mV as the analyzer is. The
      trimpot substitutes a SEARCH for a measurement - sweep the threshold until bits
@@ -210,12 +205,13 @@ AUTHORITATIVE: honda-sasanqua-re/docs/notes/SubCPU-DisplayTask-0x1d-which-wire.t
                   swap(a) = ((a>>4) + (a<<4)) & 0xFF, 8-bit
        reply = {0x80, checksum}
        track text = class 0x60 (0x68), 25 bytes: page (0x22 iPod, 0x23 BTA, 0x34 CarPlay),
-                    logical device (displays 0x01/0x11/../0x61), byte 7 = field | chunk<<4,
+                    logical device (displays 0x01/0x11/../0x61), byte 5 = FIELD ID
+                    (iPod: 0xB8 0xB9 0xBA 0xBF, plus 0xBD 0xBE), byte 7 = line | chunk<<4,
                     then 16 bytes of the field (pre-filled 0xFF). Max 32 bytes per field.
      Messages run up to 31 data bytes; in mode 0 the controller splits them across 16-byte
      frames. tools/iebus/iebus_decode.py --messages joins the frames, checks this checksum
      and unpacks class-0x60 text (self-tested: iebus_synth.py --selftest).
-   - STILL NEEDS A CAPTURE: which field number is title/artist/album, the text encoding,
+   - STILL NEEDS A CAPTURE: which iPod field ID is title/artist/album, the text encoding,
      the iMID's unit address (n) and logical devices, and the bus mode on this car.
    - UARTA1, the only slow-8E1 (DUET-format) channel, is never used by this build, and the
      display-audio iMID variant has no DUET pins: no native DUET output.
