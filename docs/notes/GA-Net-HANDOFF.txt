@@ -122,11 +122,17 @@ INSTRUMENT -- READ THIS BEFORE BUYING OR WIRING ANYTHING.
   just do not make one.)
 
 PROCEDURE (crib method - same as what cracked DUET and was tried on B_CAN):
-  1. Key to ACC/ON, HU connected to the car harness, DUET iMID connected (the GA-Net
-     slave). Play a source that EMITS text with KNOWN titles - a CD with titles you
-     know is best (repeatable), iPod/USB secondary. NOT CarPlay (emits no track
-     metadata - see crv-duet-metadata-source-gap / BCAN notes).
-  2. Probe GA BUS+ (D7) / GA BUS- (D1) on the HU connector, capture >=30 s.
+  1. HU connected to the car harness, DUET iMID connected (the GA-Net slave). Play a
+     source that EMITS text with KNOWN titles - a CD with titles you know is best
+     (repeatable), iPod/USB secondary. NOT CarPlay (emits no track metadata - see
+     crv-duet-metadata-source-gap / BCAN notes).
+  2. Probe GA BUS+ (D7) / GA BUS- (D1) on the HU connector. START RECORDING WITH THE KEY
+     OFF, then key to ACC/ON, and capture >=30 s. The first ~1-2 s after the HU starts
+     are its device enumeration (sasanqua SubCPU-DisplayTask-0x1d-which-wire.txt,
+     ENUMERATION): a broadcast 0x100 -> 0x1FF {0x00, ck}, then each device's reply
+     starting 0x01/0x09 carrying its logical-device IDs. The reply's sender is the iMID's
+     unit address. The front end must be powered from the laptop (ESP32 USB), not ACC,
+     so it is live before key-on.
   3. CHANGE TRACK mid-capture. The bytes that change on the track boundary are the
      now-playing payload (the crib). Repeat with a 2nd known title to confirm.
   4. Decode it with tools/iebus/ IN THIS REPO (new 2026-12-05; no Wireshark, no
