@@ -103,8 +103,11 @@ Two open questions. The first needs the bus probed; the second may not.
    by ablation**: artwork still appeared with B_CAN disconnected, skipping from both the head unit
    and the phone. What is left is **GA-Net**, or **no bus at all** (the iMID drawing a tile it
    pulled from the phone over its own USB). On a *touchscreen* car the iMID has neither a USB port
-   nor DUET, so there it would have to be GA-Net — but a 2 kB tile needs ~5–10 s at this bus's
-   rate, which sits awkwardly against the 1–2 s lag observed on a one-display car.
+   nor DUET, so there it would have to be GA-Net — but the touchscreen head unit's firmware has
+   **no image path to the iMID at all** (static analysis, 2026-12-10: text plus a HasArtwork flag
+   only; see honda-sasanqua-re `docs/notes/USB-Artwork-to-iMID-MiconMsg.txt`). The likely answer
+   there is a placeholder tile, not the album's art. A GA-Net capture showing a big burst after a
+   track change would overturn that.
 
 **Ablation does not need the adapter.** Unplugging `A11`/`A27` and watching whether a *new*
 track's art still appears is a connector pull, not a measurement. Build the comparator only if

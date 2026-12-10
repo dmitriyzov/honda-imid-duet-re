@@ -180,16 +180,13 @@ FIRMWARE CROSS-REFERENCE to line the capture up against (from sasanqua RE):
   Expect the on-wire GA-Net payload to carry these or a close relative. Matching the
   captured bytes to this structure is the fastest route to the field layout.
 
-  ALBUM ARTWORK (iPod/USB) - new 2026-12-05, see sasanqua USB-Artwork-to-iMID-
-  MiconMsg.txt. The HU DOES push the artwork IMAGE toward the iMID (MEASURED main-
-  CPU -> sub-CPU; the GA-Net leg is inferred and THIS capture is what confirms it).
-  On the main-CPU side it is a MiconMsg family, GROUP 0x27 (subid 0x10 = format,
-  0x12 = image), image CHUNKED as 5-byte header + up to 251 payload bytes per
-  256-byte buffer. So on GA-Net, ARTWORK = the BIG SUSTAINED BURST right after a
-  track change (many back-to-back frames), clearly distinct from the small text
-  frames; a 1-4 kB thumbnail = ~5-20 chunks = several seconds (fits the ~3-5 s lag).
-  DO: capture across a track change on iPod/USB with known art - the burst is the
-  artwork. If NO such burst appears, the image is not on GA-Net after all (revisit).
+  ALBUM ARTWORK - updated 2026-12-10, see sasanqua USB-Artwork-to-iMID-MiconMsg.txt.
+  EXPECT NO IMAGE on GA-Net from this HU. Static analysis finds no image path from
+  the main CPU to the sub-CPU's display task: text + a HasArtwork flag only. The
+  MiconMsg group 0x27 artwork family runs the other way (HU pulls from a USB unit)
+  and nothing on this car uses it. INFERRED-strong.
+  DO anyway: capture across a track change. Text frames are small; a big sustained
+  burst right after the change would overturn the inference - flag it if seen.
 
 ==================================================================================
 TRACK B - FIRMWARE RE (honda-sasanqua-re repo; current state 2026-12-09)
