@@ -76,8 +76,19 @@ Limit: only what the phone plays (not FM/XM/CD).
   drive DUET yet. Needs NimBLE-Arduino 2.x (built with 2.5.2, ESP32 core 3.3.7). Pair from
   the iPhone: Settings > Bluetooth > Other Devices > `CRV-iMID`.
 
-Status: COMPILES, not yet run against a phone. Whether AMS reports the songs that **CarPlay**
-plays is INFERRED (CarPlay plays from the iPhone's own now-playing session), not documented
+Desk test MEASURED 2026-12-17 (iPhone 15 Pro, Apple Music then YouTube, phone only, no car):
+pairing + bonding work; every skip delivered artist, album, title, duration, play state with
+elapsed time, and queue position (`144 of 2252` from Apple Music; empty from YouTube).
+Accented text arrived intact, and values longer than one notification arrived complete.
+Lessons for the bridge:
+- On a skip the title arrives BEFORE the album, and the play state flips to paused (`0,0.0`)
+  and back to playing. The bridge has to wait for the fields to settle before it writes DUET,
+  which also matches the head unit's blank-then-send behaviour above.
+- Fields often exceed the iMID's 32 characters (YouTube titles ~100) and must be cut to fit.
+- The queue position can feed the iMID's track counter when the app provides it.
+
+Whether AMS reports the songs that **CarPlay**
+plays is still INFERRED (CarPlay plays from the iPhone's own now-playing session), not documented
 by Apple and not found reported anywhere. Test: in the car, ESP32 on the laptop's USB with
 CarPlay running; titles printed on track changes make it MEASURED.
 
