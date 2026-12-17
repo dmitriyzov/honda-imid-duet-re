@@ -1,16 +1,13 @@
 # GA-Net — what it is, what it can carry, and how to listen to it
 
-Research note, 2026-11-27; protocol section added 2026-12-05 from the datasheet.
-**Nothing here has been probed on the car yet** — not one GA-Net byte has been observed on this
-vehicle. Everything below is from Honda's own service-manual pin descriptions, from the published
-NEC part GA-Net is built on, or from community reverse-engineering of the same bus in other Honda
-and Acura cars, and each claim says which.
+Research note, 2026-11-27; protocol section 2026-12-05 from the datasheet; **first car capture
+decoded 2026-12-17** (see "Measured on the car" below). Each claim says whether it is measured on
+this car, read from a datasheet or firmware, or taken from community work on other Hondas.
 
 GA-Net is the *other* bus on the iMID's connector, and on this car it is **where the now-playing
 text has to be**, by elimination: B_CAN is measured empty of track text, and the display-audio
-iMID connector carries only those two data buses. That is an inference, not a measurement — see
-[`../docs/notes/GA-Net-HANDOFF.txt`](../docs/notes/GA-Net-HANDOFF.txt) for exactly how strong it
-is and what would overturn it.
+iMID connector carries only those two data buses. The first capture (stock radio, iPhone on the
+iMID's USB) shows the now-playing text on GA-Net in plain UTF-16 — see "Measured on the car".
 
 > **Doing the work?** The operational hand-off — turnkey in-car capture steps, the HU-firmware
 > RE state, and the decision tree — is in [`../docs/notes/GA-Net-HANDOFF.txt`](../docs/notes/GA-Net-HANDOFF.txt).
@@ -32,39 +29,82 @@ Honda's **GA-NET II**, carried on **NEC's IEBus** (Inter Equipment Bus): a two-w
 differential, multi-master, half-duplex bus. The silicon is a published part — the NEC/Renesas
 µPD6708 — so the physical layer and framing are documented, not guessed.
 
-Acura and Honda use **mode 0**:
+Which of the µPD6708's three speed modes Honda uses was the big unknown; community write-ups said
+mode 0 (~163 µs/bit). **The car says otherwise** — see the next section.
 
-| | mode 0 | mode 1 | mode 2 |
-|---|---|---|---|
-| Bit rate | ~3.9–4.1 kbit/s | ~17–18 kbit/s | ~26–27 kbit/s |
-| Max data bytes per frame | **16** | 32 | 128 |
+## Measured on the car
 
-Those kbit/s figures are **payload** rates measured with a maximum-size frame, not raw bit
-rates — the datasheet's own note reads "actual transfer speed when the maximum number of bytes
-is transferred". So 3.9 kbit/s already has the per-frame overhead subtracted, and it comes to
-**~490 bytes/second as the absolute best case**.
+First good capture, 2026-12-17: stock screenless radio + stock iMID, iPhone in iPod mode on the
+iMID's USB, the LM339 front end below on the FX2 analyzer at 2 MS/s, 73 s, four track changes.
+`iebus_decode.py --stats` on it: **625 frames, every parity bit good, every message checksum
+good.** (Capture file kept locally, not in the repo.)
 
-The overhead not scaling matters more than the headline number. A mode-0 frame costs
-**~7330 µs** for its 45 header/address/control/length bits *whatever* the payload, then
-~1590 µs per data byte (datasheet Fig. 2-1). So throughput collapses on small frames:
+**Timing (MEASURED).** Every bit is about **39 µs** (~25.6 kbit/s raw), i.e. the datasheet's
+**mode 2** class of timing, not mode 0:
 
-| Payload | Frame time | Effective rate |
+| | high (driven) | low (quiet) |
 |---|---|---|
-| 1 byte | 8.9 ms | ~112 B/s |
-| 3 bytes | 12.1 ms | ~248 B/s |
-| 9 bytes | 21.6 ms | ~416 B/s |
-| 16 bytes (mode-0 max) | 32.8 ms | ~488 B/s |
+| bit 0 | ~33 µs | ~6 µs |
+| bit 1 | ~20 µs | ~18 µs |
+| start bit | **~170 µs** | ~20 µs |
 
-Practical consequence: anything sending now-playing text here wants to fill 16-byte frames, and
-a chatty one-message-per-frame design would get a quarter of the bus. Worth remembering when
-matching a capture against the head unit's 3-byte `{code, data, group}` display protocol — those
-are far more likely packed several to a frame than sent one per frame.
+The start bit is a long *driven* pulse, not a long quiet gap. Frames carried up to 31 data bytes
+each, so no message seen needed splitting. In a broadcast the acknowledge slots are present on the
+wire and read 1 (undriven), which settles the datasheet ambiguity noted under "The frame".
 
-**GA-Net is slower than DUET.** DUET's 19,200 baud 8E1 gives a 1,745 B/s ceiling, and the link
-is measured at 59–137 B/s in actual use. This is the single most counter-intuitive fact in this
-file, and it is why "Honda moved to GA-Net in 2015 because it is faster" is backwards. See the
-configuration table in [`../docs/01-duet-imid-bridge.md`](../docs/01-duet-imid-bridge.md): the
-iMID's *job* shrank, so the dedicated cable went away.
+**GA-Net is faster than DUET**, not slower: ~25.6 kbit/s raw against DUET's 19,200 baud. An
+earlier revision of this file argued the opposite from the mode-0 figures; that was wrong for this
+car.
+
+**Who is on the bus (MEASURED addresses; roles INFERRED).**
+
+| Address | Role | Evidence |
+|---|---|---|
+| `0x100` | the radio, bus master | sends the boot broadcast; every other node talks to it |
+| `0x132` | the iMID's USB/media side (inferred) | sends the track text to `0x100` |
+| `0x18E` | the car's own Bluetooth/HandsFreeLink unit (inferred) | sends a stored phone name |
+| `0x119` | unknown | registers at boot, then quiet |
+
+At key-on the radio broadcasts `00 30` to `0x1FF`; `0x132` and `0x119` answer with records
+starting `01` (`01 01 32 0a`, `01 01 19 5f`). That is exactly the enumeration the display-audio
+head unit's firmware performs (honda-sasanqua-re
+`docs/notes/SubCPU-DisplayTask-0x1d-which-wire.txt`, ENUMERATION).
+
+**Now-playing text (MEASURED).** Class-`0x60` messages, control `F`, 25 bytes, sent `0x132 →
+0x100`:
+
+```
+60 32 01 00 03 <field> 02 <chunk<<4 | n> <16 bytes UTF-16BE, 0xFFFF pad> <checksum>
+```
+
+| Field ID (byte 5) | Content |
+|---|---|
+| `B8` | title |
+| `B9` | album |
+| `BA` | artist |
+| `BD` | genre |
+| `BE` | composer |
+
+Text is **UTF-16BE**, Cyrillic included (`Бит шатает голову` decoded intact). A field longer than
+16 bytes continues in chunks 1, 2, …; it ends at the chunk holding the `0xFFFF` padding. The low
+nibble of byte 7 is *not* a chunk count. On a track change the sender first sends every field
+all-zero (a "clear"), then the new strings. A separate `60 32 01 00 03 a0 …` message once a
+second carries the elapsed seconds in byte 8. The same field IDs appear in the display-audio head
+unit's firmware, so this table very likely carries over to it (INFERRED).
+
+**Checksum (MEASURED = firmware formula).** Last byte = `(0x8F, or 0x0F for a broadcast) + L +
+sum(data[0..L-2]) + swap(master) + swap(slave)`, with `swap(a) = (a >> 4) + (a << 4)` on the
+12-bit address, all mod 256. It reproduces every message in the capture;
+`iebus_synth.py --selftest` checks it against captured values.
+
+**What the capture does not cover.** This was the *stock* radio, where text flows from the iMID
+side into the radio (which then draws it on the iMID over DUET). With the display-audio head unit
+the text should flow the other way, head unit → iMID; that needs its own capture.
+
+PITFALL: three captures before this one showed only identical 340–620 µs pulses and no frames.
+The cause was **one half-seated pin (BUS−) in the owner's adapter harness**, which smeared every
+edge into a slow hump. Pulse widths that change when you move the comparator threshold mean the
+wire, not the protocol, is the problem.
 
 ## What Honda says it is for
 
@@ -97,7 +137,8 @@ Two open questions. The first needs the bus probed; the second may not.
    proven in the captures — yet the iMID is the USB host and sends nothing on DUET but ACKs. The
    text has to get to the head unit somehow, and GA-Net is the only path left on that connector.
    The CD ablation does not cover this, because a CD is a head-unit-owned source.
-   **Test:** play from the iMID's own USB, unplug GA-Net at `A11`/`A27`, change tracks.
+   **ANSWERED 2026-12-17 (measured):** over GA-Net. `0x132` sends title/album/artist/genre/
+   composer to the radio (`0x100`) as UTF-16 class-`0x60` messages; see "Measured on the car".
 2. **Where does album artwork come from?** Narrowed hard on 2026-12-04. **DUET is eliminated by
    measurement** — zero unframed bytes across five iPod track changes — and **B_CAN is eliminated
    by ablation**: artwork still appeared with B_CAN disconnected, skipping from both the head unit
@@ -121,34 +162,14 @@ only part a capture has to recover.
 
 ### The bit cell
 
-Each bit is three periods, and the bus is **self-clocking** ("bit-by-bit synchronization"), so
-a decoder needs no baud constant:
-
-| Period | Level | |
-|---|---|---|
-| preparation | low (logic 1) | every bit starts here |
-| synchronous | high (logic 0) | |
-| data | **high ⇒ the bit is 0, low ⇒ the bit is 1** | |
-
-Since the sync and data periods are about equal, writing `U` for one period:
-
-- **bit 0** — low `U`, then high `2U` (sync and data both high)
-- **bit 1** — low `U`, then high `U`, then low `U` again
-
-So every bit begins with a rising edge and **the width of the high pulse is the bit value**:
-wide = 0, narrow = 1. That is the entire decode.
+Every bit begins with a rising edge, and **the width of the high (driven) pulse is the bit
+value**: wide = 0, narrow = 1. That is the entire decode, and the bus is self-clocking, so a
+decoder needs no baud constant. The datasheet describes the cell as three periods (preparation
+low, synchronous high, data high for 0 / low for 1) but gives no microsecond table — its
+Figure 2-4 is marked "(Concept)". The real widths are the measured ones above.
 
 Note the inversion that trips people up: **logic 1 is the quiet bus.** A wired-AND bus idles at
 logic 1, so an idle bus decodes as a run of 1s and a frame is a burst of 0-activity.
-
-The datasheet gives **no microsecond table** for the three periods — its Figure 2-4 is marked
-"(Concept)" and the text says the lengths depend on the bit type and on whether the master or
-the slave is driving. What *is* specified is whole-frame timing (Fig. 2-1, fx = 12 MHz): mode 0
-takes ~7330 µs for the 45 header-through-length bits and ~1590 µs per data byte. Both divide out
-to **~163 µs per bit, so U ≈ 54 µs** — which is what borkedlabs measured on a real Honda
-bus. That measurement and the datasheet's "approx. 3.9 Kbps" never disagreed; see the throughput
-table above for why. For mode 1 it is ~46 µs/bit and for mode 2 ~35 µs/bit, so a capture's bit
-period alone identifies the mode.
 
 ### The frame
 
@@ -178,9 +199,9 @@ Four details that will silently corrupt a decode if you get them backwards:
 The master address field has no acknowledge bit because that field *is* the arbitration: every
 master compares what it put on the wire against what the wired-AND bus actually shows, and drops
 out on a mismatch, so the **lowest** master address wins. In broadcast communication the
-acknowledge bits are not driven at all — though the datasheet is ambiguous about whether the bit
-*slot* disappears from the wire or merely goes undriven, which is why the decoder in
-[`../tools/iebus/`](../tools/iebus/) tries it both ways and keeps whichever parses clean.
+acknowledge bits are not driven. The datasheet is ambiguous about whether the bit *slot* stays on
+the wire; on this car it does, reading 1. The decoder in [`../tools/iebus/`](../tools/iebus/)
+still tries both ways and keeps whichever parses clean.
 
 ### The control field
 
@@ -210,15 +231,15 @@ whole messages. The message layout is read out of the firmware: master `0x100`, 
 `0x100+n` or broadcast `0x1FF`, control `0xF`, then a Honda header (class, page, logical
 device, flags, opcode), arguments and an 8-bit checksum as the last byte. Track text is
 class-`0x60` messages of 25 bytes carrying 16 bytes of one field each; page `0x22` is the iPod
-screen, and byte 5 is the field ID (iPod `0xB8`/`0xB9`/`0xBA`/`0xBF`, plus `0xBD`/`0xBE`). Details, the checksum formula and what a first capture should show:
-`honda-sasanqua-re/docs/notes/SubCPU-DisplayTask-0x1d-which-wire.txt`. A capture still has to
-supply which field ID is title, artist and album, the text encoding and the iMID's own address.
+screen, and byte 5 is the field ID (`0xB8`/`0xB9`/`0xBA`/`0xBF`, plus `0xBD`/`0xBE`). Details:
+`honda-sasanqua-re/docs/notes/SubCPU-DisplayTask-0x1d-which-wire.txt`. The stock-radio capture
+has since given the field meanings, the UTF-16BE encoding and the checksum (above); a capture of
+this head unit still has to give its own direction, addresses and the iMID's logical device.
 
-Messages can be longer than the 16 data bytes a mode-0 frame carries (the firmware builds up
-to 31). The controller splits such a message across frames: the first frame's length field is
-the whole message, each later one's the bytes still to come. `../tools/iebus/iebus_decode.py
---messages` joins them, checks the HU's checksum and unpacks class-`0x60` text; the synth
-builds split messages (`--message ... --ganet`) and the self-test covers it.
+If a message ever exceeds the per-frame maximum, the controller splits it: the first frame's
+length field is the whole message, each later one's the bytes still to come.
+`../tools/iebus/iebus_decode.py --messages` joins such frames and checks the checksum; `--text`
+rebuilds the text fields.
 
 For other Honda/Acura units that do use a µPD6708, the host command codes are: `INIT` 0000,
 `SETSA` 0001 (set slave address), `MREQ1` 0010, `MREQ2` 0011 (master request — broadcast +
@@ -245,11 +266,10 @@ What actually works, cheapest first:
 4. **Do not use a plain RS-485 receiver** (MAX485, SN65HVD11). Their ±200 mV threshold sits
    *above* the 120 mV logic-0 level.
 
-Sample rate is a non-issue: `U` is around **54 µs**, so even 50 kS/s gives ~2700 samples per
-period. For a *digital* capture 1 MS/s is harmless. For an *analog* capture it is actively bad —
-Saleae analog exports one CSV row per sample rather than one per transition, so 1 MS/s on two
-channels for 30 s is a multi-gigabyte file holding nothing extra. **Capture analog at 50–200
-kS/s.**
+**Sample rate: 2 MS/s or more.** The shortest feature is the ~6 µs quiet gap after a 0 bit; at
+500 kS/s that is about three samples, which is too marginal (the Saleae software itself asks for
+at least 2 MS/s). The good car capture used 2 MS/s. For an *analog* capture keep the file size in
+mind: Saleae analog exports one row per sample, not per transition.
 
 Differencing two Saleae *analog* channels in software is roughly 20 mV per count, which makes a
 120 mV swing about six counts. That is enough to answer the question worth asking first — *is
@@ -260,10 +280,9 @@ believing any byte.
 > **This project's own analyzer cannot do that**, so do not plan around it. It is an FX2 /
 > Logic-1 **clone: digital only, no analog channels at any price**, fixed ~1.4–1.5 V threshold —
 > which against a 120 mV swing reads a flat line. Genuine Saleae Logic 4/8/Pro have analog;
-> clones never do. The comparator is therefore step one here, not a fallback, and the hand-off's
-> INSTRUMENT section has the real order: **DMM → ESP32 + LM393 + trimpot (~$15) → scope only if
-> stuck.** The ESP32 needs that comparator regardless, because its 3.3 V CMOS inputs are every
-> bit as blind to 120 mV as the analyzer is.
+> clones never do. The LM339 comparator below is what made the first capture work. An ESP32
+> needs the same comparator, because its 3.3 V CMOS inputs are as blind to 120 mV as the
+> analyzer is.
 
 ### The comparator to build
 
@@ -278,11 +297,11 @@ dominant) and adds hysteresis:
 | Part | Value | Connection |
 |---|---|---|
 | U1 | LM339 (DIP-14) | one section used |
-| R2 | 10 kΩ | `BUS+` (`A27`) to pin 5 (IN1+) |
-| R3 | 10 kΩ | `BUS−` (`A11`) to pin 4 (IN1−) |
-| Rb | 390 kΩ | pin 4 (IN1−) to +5 V: biases the threshold up by ~62 mV |
-| Rf | 1 MΩ | pin 2 (OUT1) to pin 5 (IN1+): hysteresis |
-| R4 | 10 kΩ | pin 2 (OUT1) up to **3.3 V** (the capture device's logic level) |
+| R1 | 10 kΩ | `BUS+` (`A27`; head unit `D7`) to pin 5 (IN1+) |
+| R2 | 10 kΩ | `BUS−` (`A11`; head unit `D1`) to pin 4 (IN1−) |
+| R3 | 390 kΩ | pin 4 (IN1−) to +5 V: biases the threshold up by ~62 mV |
+| R4 | 1 MΩ | pin 2 (OUT1) to pin 5 (IN1+): hysteresis |
+| R5 | 10 kΩ | pin 2 (OUT1) up to **3.3 V** (the capture device's logic level) |
 | C1 | 100 nF | pin 3 to pin 12, close to the chip |
 | — | — | pin 3 = **+5 V**, pin 12 = GND (chassis, shared with the capture device) |
 | — | — | unused sections: tie their inputs to GND (pins 6, 7, 8, 9, 10, 11) |
@@ -290,7 +309,8 @@ dominant) and adds hysteresis:
 **No 120 Ω across the bus.** The car's modules already terminate it, and NEC's reference
 circuit has one terminator per bus, not per node (below).
 
-Thresholds (computed; not yet bench-tested), over the datasheet's common-mode range:
+**This exact circuit captured the car cleanly on 2026-12-17** (ESP32 VIN ≈ 4.7 V as the 5 V
+rail). Thresholds (computed), over the datasheet's common-mode range:
 
 | Common mode | Output goes high at | Output drops low at |
 |---|---|---|
@@ -299,7 +319,7 @@ Thresholds (computed; not yet bench-tested), over the datasheet's common-mode ra
 | 2.75 V | +84 mV | +51 mV |
 
 Both sit well inside the 20–120 mV gap. The bias and hysteresis resistors push about 6 µA into
-the bus, which is negligible. 10 kΩ inputs are fine at IEBus speed (a bit period is ~160 µs).
+the bus, which is negligible. 10 kΩ inputs are fine at this speed (a bit period is ~39 µs).
 Output high = dominant (logic 0); the decoder finds the polarity itself.
 
 PITFALLS
@@ -307,11 +327,14 @@ PITFALLS
   where the LM339's offset happens to fall the right way, and then chatter in the car.
 - **Hysteresis must be computed against the common mode, not ground.** Feedback from the
   output moves `IN1+` relative to ~2.5 V, not relative to 0 V. A "3.3 V × Rs / (Rf + Rs)"
-  estimate with Rs = 180 Ω gives Rf ≈ 22 kΩ, which really pulls `IN1+` about 20 mV *down* when
+  estimate with Rs = 180 Ω gives a feedback resistor (R4 here) of Rf ≈ 22 kΩ, which really pulls `IN1+` about 20 mV *down* when
   the output is low and only ~5 mV up when it is high. That leaves the release point below 0 mV,
   so the output stays high on an idle bus. With 10 kΩ inputs and the 390 kΩ bias, 1 MΩ is right.
+- **A smeared capture is a wiring fault first.** Fixed-width pulses hundreds of µs long, with no
+  ~20/33 µs bits and widths that move when you change R3, came from a half-seated harness pin.
+  Meter each lead to the rig's ground (about 2.5 V each) before blaming the circuit.
 - **V+ stays at 5 V** (it sets the 0–3.5 V input common-mode window); the open-collector output
-  takes its logic-high level from R4's rail, so R4 goes to 3.3 V for an ESP32 or a 3.3 V analyzer.
+  takes its logic-high level from R5's rail, so R5 goes to 3.3 V for an ESP32 or a 3.3 V analyzer.
 
 **RESOLVED 2026-12-09 — the common-mode voltage no longer needs measuring.** The
 **µPD72042B** datasheet (NEC, S13990EJ3V0DS, Aug 2002) specifies it: `VOCOM = 1/2 VDD ± 0.25 V`,
@@ -342,24 +365,24 @@ bus capacitance between BUS+ and BUS− must stay under **8000 pF** at a 6 MHz n
 `../tools/iebus/iebus_decode.py` decodes any of three capture shapes into frames: a two-column
 **analog** export (it differences the pair and applies the 20 mV / 120 mV levels as a Schmitt
 trigger), a one-column **digital** export from the comparator, or — with `--pulses` — a
-`duration_us,level` **pulse list**, which is what an **ESP32's RMT** peripheral produces and so
-the expected path on this project's rig. It self-calibrates `U` from
-the pulse-width histogram rather than trusting a constant, auto-detects probe polarity, and
-reports the implied bit period against all three modes, so `--stats` tells you whether the slicing
-worked before you read a single byte. `--crib` is the one that does the real work: it groups
-frames by (broadcast, master, slave, control) and marks the payload bytes that moved between
-consecutive frames in a group, which is how a track change gives up the now-playing message.
+`duration_us,level` **pulse list**, which is what an **ESP32's RMT** peripheral produces. It
+self-calibrates the narrow/wide split from the pulse-width histogram, takes any very long high as
+a start bit, auto-detects polarity, and reports the measured bit period against all three modes.
 
-`../tools/iebus/iebus_synth.py` builds synthetic mode-0 captures. `--selftest` round-trips known
-frames through the decoder; `--demo out.csv` writes a known-good file, so you can prove your
-whole capture-and-decode pipeline works on the bench instead of discovering it is broken in the
-car. Both tools are stdlib-only.
+```
+python3 -I tools/iebus/iebus_decode.py capture.csv --stats      # slicing + bus health first
+python3 -I tools/iebus/iebus_decode.py capture.csv --text       # now-playing fields
+python3 -I tools/iebus/iebus_decode.py capture.csv --messages   # every message, checksum checked
+python3 -I tools/iebus/iebus_decode.py capture.csv --crib       # what changes between messages
+```
 
-Two sanity checks the decoder gives you for free. A **non**-IEBus signal reports an implied bit
-period that matches no mode, with a loud warning and no frames — verified against this project's
-DUET UART captures, which produce zero parsed frames rather than plausible garbage. And a real
-mode-0 bus should land within a few percent of 163 µs/bit with nearly every parity bit good; a
-low parity rate means the bit slicing is off, not that the car is broken.
+A healthy capture of this car reports a bit period near **39 µs** with every parity bit good. A
+low parity rate or a bit period that matches no mode means the slicing or the wiring is off, not
+that the car is broken.
+
+`../tools/iebus/iebus_synth.py` writes synthetic captures with the measured timing. `--selftest`
+round-trips known frames through the decoder, checks the checksum formula against values copied
+from the car capture, and rebuilds a UTF-16 title with `--text`. Both tools are stdlib-only.
 
 ## Prior art
 
@@ -378,8 +401,8 @@ The link layer is solved and tooled. Honda's *message catalog* is not published 
   the IEBus driver and receiver** and connects straight to the bus through the 180 Ω series
   resistors, so it needs no comparator and no external transceiver. Layers 1 and 2 in hardware,
   **33-byte TX / 40-byte RX FIFOs** (versus the µPD6708's 4 / 20), three- or two-wire serial to
-  the host, 16-pin SOP, 5 V, 6 or 6.29 MHz crystal, modes **0 and 1 only** (no mode 2 —
-  consistent with Honda being mode 0 at ~3.9 Kbps). Its host serial is LSB-first (the µPD6708's
+  the host, 16-pin SOP, 5 V, 6 or 6.29 MHz crystal, modes **0 and 1 only** — so with this car
+  measured at mode-2 timing it is probably **not** a usable bridge part here. Its host serial is LSB-first (the µPD6708's
   is MSB-first). It is obsolete (Rochester lists it so) but broker stock exists around
   $2.50–$3.75; not an Amazon part, and broker supply carries counterfeit risk.
 - [sigrok's IEBus page](https://sigrok.org/wiki/Protocol_decoder:Iebus) — **the hardware is the
@@ -387,19 +410,17 @@ The link layer is solved and tooled. Honda's *message catalog* is not published 
   and is the front end written up above. Two caveats on the software, both verified:
   the decoder is **not in mainline libsigrokdecode** (cloned at HEAD `71f4514`, 1 Oct 2024:
   132 decoders, no `iebus`, no `avclan`, and all three source links on the page are dead),
-  despite the page claiming "Status: 100%"; and every timing figure on it is **mode 2, 39 µs/bit**
-  — Toyota AVC-LAN, four times faster than Honda's mode 0. It also defers frame-field
-  annotation to a separate `avclan` decoder. So treat it as a circuit, not a decoder;
-  `../tools/iebus/iebus_decode.py` is the mode-0-tested path and self-calibrates `U` rather
-  than hard-coding a mode.
+  despite the page claiming "Status: 100%". Its timing figures are **mode 2, 39 µs/bit** —
+  which turned out to match this car exactly. Use `../tools/iebus/iebus_decode.py`, which is
+  tested against the car capture.
 - [Hacking GA-NET to get touchscreen coordinates](https://acurazine.com/forums/audio-video-electronics-navigation-22/%5Bworking-%5D-hacking-ga-net-iebus-get-touchscreen-coordinates-346909/page7/)
-  — Honda-specific and marked working; also the source for "Acura/Honda use mode 0".
+  — Honda-specific and marked working; also the source of the "Acura/Honda use mode 0" claim,
+  which does not hold for this CR-V.
 - [Reversing the Acura/Honda CD changer protocol](https://www.eevblog.com/forum/projects/reversing-acurahonda-cd-changer-protocol/)
   — decoded master/slave addresses, control bits and payloads.
 - [Honda navi replacement over IEBus](https://borkedlabs.com/blog/2014/05-29-honda-navi-replacement-iebus/)
-  — measured roughly 162 µs per bit on a Honda bus, and derived it by dividing frame duration by
-  bit count while noting there seemed to be no clear specification. The datasheet's Fig. 2-1
-  independently gives the same ~163 µs, so this figure is now corroborated, not just plausible.
+  — reported roughly 162 µs per bit on a Honda bus, derived by dividing frame duration by bit
+  count. That is the datasheet's mode-0 figure; this CR-V measures 39 µs/bit, so either that car
+  differs or the estimate was off.
 
-Nobody has published a now-playing or artwork message set. That part would be from scratch —
-but unlike DUET, the framing and bit coding arrive already solved.
+Nobody had published a now-playing message set; the text messages above are this project's own.

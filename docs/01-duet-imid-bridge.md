@@ -76,8 +76,9 @@ Full pinout: [../reference/duet-pinout.csv](../reference/duet-pinout.csv).
   worked anyway. Replying just stops the polling.
 - **Input side** — the head unit's GA-Net text messages (iPod page), with CarPlay patched to
   report as iPod (`honda-sasanqua-re` `docs/07-resona-extdisp.md`,
-  `docs/notes/DESIGN-Output-CarPlay-As-iPod.txt`). The GA-Net reader is not built yet; a
-  capture comes first. Deployment of modified firmware is that project's open problem.
+  `docs/notes/DESIGN-Output-CarPlay-As-iPod.txt`). The GA-Net reader is not built yet. The
+  message format is measured on the stock radio (UTF-16BE, the same encoding as the DUET iPod
+  family); the display-audio head unit's own capture is next. Deployment of modified firmware is that project's open problem.
 - The camera path is untouched (separate analog video into the iMID); the bridge only
   *adds* now-playing and is fully reversible (unplug it).
 
@@ -199,16 +200,12 @@ Evidence that the **iMID does** host it — now from Honda, not from inference:
 - the iMID sent **no data at all** on DUET during these captures, only ACKs.
 
 So for an iMID-owned source, the metadata has to reach the head unit over some *other* bus, and
-the head unit then re-broadcasts it on DUET as the system's display authority. **GA-Net
-(`A11`/`A27`) is the only remaining candidate on that connector**, and it has never been probed.
-The ablation does not cover this: it ran with a **CD** playing, so it only proves GA-Net is not
-the path for head-unit-owned sources.
-
-**The test that settles it, and it is cheap:** play from the iMID's **own USB port**, unplug
-GA-Net at `A11`/`A27`, and watch the title through a track change. Survives → the iMID draws its
-own text and the head unit is echoing something it learned elsewhere. Blanks → GA-Net carries
-metadata for iMID-owned sources, and the bus matters more to this project than the CD ablation
-suggested.
+the head unit then re-broadcasts it on DUET as the system's display authority. **That bus is
+GA-Net — MEASURED 2026-12-17.** A capture on the stock radio with the iPhone on the iMID's USB
+shows `0x132` (inferred: the iMID's USB side) sending title, album, artist, genre and composer to
+the radio (`0x100`) as UTF-16 class-`0x60` messages on every track change. Format:
+[../reference/ga-net.md](../reference/ga-net.md), "Measured on the car". The CD ablation is not
+contradicted: a CD is a head-unit-owned source, so its text never needs GA-Net.
 
 ### Consequence for the bridge — viable, with one sharp open risk
 

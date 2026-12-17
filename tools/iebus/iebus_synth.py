@@ -1,50 +1,45 @@
 #!/usr/bin/env python3
 """
-Generate a synthetic Saleae-style CSV of an IEBus (GA-Net II) mode-0 bus.
+Generate a synthetic Saleae-style CSV of a GA-Net II (NEC IEBus) bus, with the bit
+timing MEASURED on the CR-V (2026-12-17).
 
 Two jobs:
   1. It is the test fixture for iebus_decode.py -- build frames with known contents,
      decode them back, and check every field survives. Run --selftest.
-  2. It gives you a known-good file to validate your capture-and-decode pipeline on
-     the bench BEFORE you are sitting in the car with one shot at a real capture.
-     Decode the output of --demo and you should see the frames named in its header.
+  2. It gives you a known-good file to check a capture-and-decode pipeline at the desk.
 
-It is NOT a bus emulator: nothing here drives a wire. For the bit cell, frame layout
-and the derivation of U ~= 54 us, see the docstring of iebus_decode.py.
+It is NOT a bus emulator: nothing here drives a wire.
 
-Bit cell written here (datasheet Fig. 2-4):
-      prep U low, sync U high, then data U high for a 0 bit / U low for a 1 bit
-The START BIT is a long low. Its exact length is NOT specified in the uPD6708
-datasheet (Fig. 2-4 is a concept drawing and the text only says "for a specified
-time"), so --start-u is adjustable and defaults to 4U; the decoder only needs it to be
-longer than the 2U low that follows a 1 bit, which is why the decoder splits frames at
-any low over ~2.6U rather than at an exact width.
+Bit cell written here (measured on the car, scaled by --bit-us / 39):
+      bit 0 : high 33 us, low 6 us        bit 1 : high 20 us, low 19 us
+      start : high 170 us, low 20 us      idle between frames: --gap-us
 
 Usage:
   python3 -I iebus_synth.py --selftest
-  python3 -I iebus_synth.py --demo out.csv [--analog] [--noise 0.004] [--rate 200000]
+  python3 -I iebus_synth.py --demo out.csv [--analog] [--noise 0.004] [--rate 2000000]
   python3 -I iebus_synth.py out.csv --frame MASTER:SLAVE:CTRL:hexbytes [--frame ...]
   python3 -I iebus_synth.py out.csv --message MASTER:SLAVE:CTRL:hexbytes [--ganet] [--mode N]
 Options:
   --analog         write volts (two columns, BUS+/BUS-) instead of a 0/1 column
   --pulses         write a "duration_us,level" pulse list (the ESP32/RMT shape);
                    decode it with iebus_decode.py --pulses
-  --rate HZ        sample rate for the written CSV (default 200000)
-  --unit US        period U in microseconds (default 54.3 = mode 0 per Fig. 2-1)
-  --start-u N      start-bit low length in units of U (default 4)
-  --gap-u N        idle between frames in units of U (default 40)
+  --rate HZ        sample rate for the written CSV (default 2000000)
+  --bit-us US      bit period in microseconds (default 39, as measured)
+  --gap-us US      idle between frames in microseconds (default 2000)
   --noise V        gaussian noise amplitude, analog mode only
   --broadcast      emit the frames as broadcast (no acknowledge bits)
   --jitter PCT     random per-period jitter, percent (default 0)
-  --message SPEC   one MESSAGE, split into frames at the mode's per-frame maximum (16 bytes
-                   in mode 0): the first frame's length field is the whole message, each
-                   later frame's is the bytes still to come
-  --ganet          append the sasanqua HU's GA-Net checksum byte to each --message
-  --mode N         0/1/2, per-frame data cap for --message (default 0)
+  --message SPEC   one MESSAGE, split into frames at the mode's per-frame maximum: the
+                   first frame's length field is the whole message, each later frame's
+                   is the bytes still to come
+  --ganet          append the GA-Net checksum byte to each --message
+  --mode N         0/1/2, per-frame data cap for --message (default 2)
 """
 import csv, math, random, sys
 
-U_DEFAULT_US = 7330.0 / 45 / 3     # 54.3 us: one third of a mode-0 bit period
+BIT_US = 39.0                      # measured bit period on the CR-V
+# (high, low) in microseconds at BIT_US, measured on the car
+CELL_US = {0: (33.0, 6.0), 1: (20.0, 19.0), "start": (170.0, 20.0)}
 AMP_HI, AMP_LO = 0.9, 0.0          # volts on BUS+ for logic 0 (high) / logic 1 (low)
 
 
@@ -117,30 +112,27 @@ def frame_bits(master, slave, control, data, broadcast=False, length=None):
     return bits
 
 
-def waveform(frames, unit_us=U_DEFAULT_US, start_u=4, gap_u=40,
-             broadcast=False, jitter_pct=0.0):
-    """Return a list of (level, duration_seconds) runs. level 1 = IEBus logic 0."""
-    u = unit_us / 1e6
+def waveform(frames, bit_us=BIT_US, gap_us=2000.0, broadcast=False, jitter_pct=0.0):
+    """Return a list of (level, duration_seconds) runs. level 1 = driven (logic 0)."""
+    k = bit_us / BIT_US
     runs = []
 
-    def emit(level, n_units):
-        d = u * n_units
+    def emit(level, us):
+        d = us * k / 1e6
         if jitter_pct:
             d *= 1.0 + random.uniform(-jitter_pct, jitter_pct) / 100.0
         runs.append((level, d))
 
-    emit(0, gap_u)
+    emit(0, gap_us / k)
     for fr in frames:
         master, slave, control, data = fr[:4]
         length = fr[4] if len(fr) > 4 else None
-        emit(0, start_u)                          # start bit: long low
+        hi, lo = CELL_US["start"]
+        emit(1, hi); emit(0, lo)
         for b in frame_bits(master, slave, control, data, broadcast, length):
-            emit(0, 1)                            # preparation period
-            emit(1, 2 if b == 0 else 1)           # sync (+ data, when the bit is 0)
-            if b == 1:
-                emit(0, 1)                        # data period, low
-        emit(0, gap_u)
-    # Merge adjacent same-level runs so the CSV matches what a capture looks like.
+            hi, lo = CELL_US[b]
+            emit(1, hi); emit(0, lo)
+        emit(0, gap_us / k)
     merged = []
     for lvl, d in runs:
         if merged and merged[-1][0] == lvl:
@@ -153,16 +145,16 @@ def waveform(frames, unit_us=U_DEFAULT_US, start_u=4, gap_u=40,
 def write_pulses(path, runs):
     """Write a "duration_us,level" pulse list -- the ESP32/RMT shape.
 
-    Use this to validate the ESP32 + LM393 path, which on this project's rig is the
-    real one: the owner's analyzer is an FX2 clone with no analog channels.
+    Use this to validate an ESP32 RMT capture path (the bridge's eventual GA-Net input)
+    before trusting it on the car.
     """
     with open(path, "w") as fh:
-        fh.write("# duration_us,level  (synthetic IEBus mode 0)\n")
+        fh.write("# duration_us,level  (synthetic GA-Net, measured CR-V timing)\n")
         for lvl, dur in runs:
             fh.write("%.1f,%d\n" % (dur * 1e6, lvl))
 
 
-def write_csv(path, runs, rate=200000, analog=False, noise=0.0):
+def write_csv(path, runs, rate=2000000, analog=False, noise=0.0):
     dt = 1.0 / rate
     with open(path, "w", newline="") as fh:
         w = csv.writer(fh)
@@ -192,8 +184,8 @@ DEMO = [
     (0x110, 0x360, 0xE, [0x34, 0x07, 0x22]),           # the sub-CPU's {code,data,group}
     (0x1A3, 0xFFF, 0xF, [0x00, 0xFF, 0x80, 0x01, 0x7F, 0xAA, 0x55, 0xF0,
                          0x0F, 0xC3, 0x3C, 0x99, 0x66, 0xE7, 0x18, 0xFE]),
-    # ^ slave 0xFFF = general broadcast, and 16 bytes = the mode-0 maximum, with
-    #   byte values spanning both parities and the 0x00/0xFF extremes.
+    # ^ slave 0xFFF = general broadcast; byte values span both parities and the
+    #   0x00/0xFF extremes.
 ]
 
 
@@ -245,17 +237,19 @@ def selftest():
                     print("FAIL %s jitter=%.0f%%: broadcast flag %r"
                           % (label, jit, f.get("broadcast")))
                     bad += 1
-            u_err = abs(cal["unit"] * 1e6 - U_DEFAULT_US) / U_DEFAULT_US * 100
-            if u_err > 12:
-                print("FAIL %s jitter=%.0f%%: calibrated U off by %.1f%%"
-                      % (label, jit, u_err))
+            bit = D.bit_period_us(triples, cal)
+            b_err = abs(bit - BIT_US) / BIT_US * 100
+            if b_err > 8:
+                print("FAIL %s jitter=%.0f%%: bit period %.1f us, %.1f%% off"
+                      % (label, jit, bit, b_err))
                 bad += 1
             if bad:
                 fails += bad
             else:
-                print("ok   %s, jitter %.0f%%: %d/%d frames exact, U=%.1f us (%.1f%% err)"
-                      % (label, jit, len(got), len(DEMO), cal["unit"] * 1e6, u_err))
+                print("ok   %s, jitter %.0f%%: %d/%d frames exact, bit %.1f us (%.1f%% err)"
+                      % (label, jit, len(got), len(DEMO), bit, b_err))
     fails += selftest_messages(D)
+    fails += selftest_car_vectors(D)
     print("\n%s" % ("ALL PASS" if not fails else "%d FAILURE(S)" % fails))
     return 1 if fails else 0
 
@@ -317,6 +311,60 @@ def selftest_messages(D):
     return fails
 
 
+def selftest_car_vectors(D):
+    """Values copied from the first good car capture (2026-12-17, stock radio): the
+    checksum formula must reproduce them, and --text must rebuild the fields."""
+    import contextlib, io
+    fails = 0
+    vectors = [  # (master, slave, broadcast, message incl. checksum)
+        (0x100, 0x1FF, True, [0x00, 0x30]),                       # boot broadcast
+        (0x132, 0x100, False, [0x01, 0x01, 0x32, 0x0A]),           # device record
+        (0x100, 0x132, False, [0x80, 0x54]),                       # 2-byte reply
+        (0x119, 0x100, False, [0x01, 0x01, 0x19, 0x5F]),
+        (0x100, 0x18E, False, [0x50, 0x00, 0x23, 0x02, 0x32, 0x01, 0x46]),
+        (0x132, 0x100, False, [0x60, 0x32, 0x01, 0x00, 0x03, 0xBA, 0x02, 0x00,
+                               0x00, 0x48, 0x00, 0x75, 0x00, 0x73, 0x00, 0x6B, 0x00, 0x79,
+                               0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x4B]),  # "Husky"
+    ]
+    for m, s_, bc, msg in vectors:
+        got = ganet_checksum(m, s_, msg[:-1], broadcast=bc)
+        if got != msg[-1]:
+            print("FAIL car checksum %03x->%03x: computed %02x, captured %02x"
+                  % (m, s_, got, msg[-1]))
+            fails += 1
+    if not fails:
+        print("ok   checksum formula reproduces %d captured messages" % len(vectors))
+
+    def text_msg(field, chunk, raw):
+        body = [0x60, 0x32, 0x01, 0x00, 0x03, field, 0x02, (chunk << 4) | 0x02]
+        body += list(raw) + [0xFF] * (16 - len(raw))
+        return body + [ganet_checksum(0x132, 0x100, body)]
+    title = "Бит шатает голову".encode("utf-16-be")             # 34 bytes = 3 chunks
+    frames = [(0x132, 0x100, 0xF, text_msg(0xB8, 0, [0] * 16))]  # clear first
+    for c in range(3):
+        frames.append((0x132, 0x100, 0xF, text_msg(0xB8, c, title[16 * c:16 * c + 16])))
+    runs = waveform(frames, jitter_pct=3.0)
+    t, triples = 0.0, []
+    for lvl, d in runs:
+        triples.append((lvl, t, d)); t += d
+    cal = D.calibrate(triples)
+    parsed = []
+    for b in D.frames_of_bits(triples, cal):
+        f = D.parse_best(b["bits"], 2, "auto")
+        if f and f.get("master") is not None:
+            f["t"] = b["t"]; parsed.append(f)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        D.print_text(parsed)
+    text = out.getvalue()
+    if "(cleared)" in text and "'Бит шатает голову'" in text and "BAD" not in text:
+        print("ok   UTF-16 title in 3 chunks + clear rebuilt by --text")
+    else:
+        print("FAIL --text output:\n" + text)
+        fails += 1
+    return fails
+
+
 def main(argv):
     if len(argv) < 2:
         print(__doc__)
@@ -324,8 +372,8 @@ def main(argv):
     if "--selftest" in argv:
         return selftest()
 
-    opt = {"--rate": "200000", "--unit": str(U_DEFAULT_US), "--start-u": "4",
-           "--gap-u": "40", "--noise": "0", "--jitter": "0", "--mode": "0"}
+    opt = {"--rate": "2000000", "--bit-us": str(BIT_US), "--gap-us": "2000",
+           "--noise": "0", "--jitter": "0", "--mode": "2"}
     flags = set()
     frames = []
     messages = []
@@ -376,8 +424,7 @@ def main(argv):
     if not frames:
         sys.exit("no frames: pass --demo, --frame or --message")
 
-    runs = waveform(frames, unit_us=float(opt["--unit"]),
-                    start_u=float(opt["--start-u"]), gap_u=float(opt["--gap-u"]),
+    runs = waveform(frames, bit_us=float(opt["--bit-us"]), gap_us=float(opt["--gap-us"]),
                     broadcast="--broadcast" in flags,
                     jitter_pct=float(opt["--jitter"]))
     if "--pulses" in flags:
@@ -386,12 +433,12 @@ def main(argv):
         write_csv(out, runs, rate=int(opt["--rate"]), analog="--analog" in flags,
                   noise=float(opt["--noise"]))
     total = sum(d for _, d in runs)
-    print("wrote %s: %d frame(s), %.1f ms, %s, U=%.1f us%s" %
+    print("wrote %s: %d frame(s), %.1f ms, %s, bit=%.1f us%s" %
           (out, len(frames), total * 1e3,
            "pulse list (decode with --pulses)" if "--pulses" in flags
            else "analog volts (GA_BUS+/GA_BUS-)" if "--analog" in flags
            else "digital (comparator output)",
-           float(opt["--unit"]), ", broadcast" if "--broadcast" in flags else ""))
+           float(opt["--bit-us"]), ", broadcast" if "--broadcast" in flags else ""))
     for fr in frames:
         m, s, c, d = fr[:4]
         print("  master %03x -> slave %03x  control %X  len %-3s %s" %

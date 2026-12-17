@@ -30,7 +30,7 @@ other there.
 | Area | State |
 |---|---|
 | DUET now-playing protocol | **DECODED & checksum-verified.** 19,200 **8E1** (even parity) idle-high, DLE/STX/ETX framing, ASCII payload, type byte (Title/Album/Artist), checksum `0x13 ^ xor(payload)` — [reference/duet-nowplaying-protocol.md](reference/duet-nowplaying-protocol.md) |
-| Which bus carries now-playing | **Verified by physical ablation.** It is **DUET** — unplugging GA-Net and both B_CAN wires leaves titles working; unplugging DUET_RX blanks the title on the next track change. **Scope:** that test ran with a **CD** playing, so it settles the path for sources the *head unit* owns. It does **not** cover iPod/USB, where the iMID is the player and its metadata still has to reach the head unit somehow |
+| Which bus carries now-playing | **Verified by physical ablation.** It is **DUET** — unplugging GA-Net and both B_CAN wires leaves titles working; unplugging DUET_RX blanks the title on the next track change. **Scope:** that test ran with a **CD** playing, so it settles the path for sources the *head unit* owns. For iPod/USB, where the iMID is the player, the metadata reaches the head unit over **GA-Net** — measured 2026-12-17 on the stock radio: UTF-16 text from `0x132` to the radio, decoded intact ([reference/ga-net.md](reference/ga-net.md)) |
 | Frame structure | **Verified on 1122/1123 frames.** `10 02 <len> <op> <data> 10 03 <ck>`, where `len` = payload length − 1. Each type is an (op, len) pair; op `0x50` = display/info, byte 2 selects now-playing text vs clock |
 | Handshake | **Verified.** The link is *symmetric* — both sides send framed messages and both ACK with `0x06`. The **iMID is the initiator**: at power-up it polls with op `0xd4` in ~30 ms bursts until the head unit answers, and only then does the HU transmit. **Answering is optional, not a gate** — the Metra HDCC never answers and the iMID works regardless, so replying only stops the polling |
 | Time message (sets the clock) | **Fully decoded and driven on the car.** A single message carries the whole time: hour and minute as packed BCD (`0xF` blanks a leading zero) plus an AM/PM byte. **It sets the iMID's clock outright, with no menu interaction** — verified 2026-11-25 by sending arbitrary times from a laptop and watching the display follow (`duet_send.py --clock HH:MM`). The iMID's *own* clock menu stays frozen whether the message is sent or not, which is also how the car behaves with its stock radio — so the bridge must carry a time source of its own. Supersedes an earlier "minute tick" reading, which wrongly called two of those bytes constants |
@@ -56,8 +56,8 @@ docs/        the findings, written to be read
 docs/notes/  raw research, dated, less polished
 reference/   machine-readable tables (CSV) + the protocol spec
 tools/duet/  original scripts for the DUET link (duet_decode.py decodes a Saleae capture)
-tools/iebus/ the same for GA-Net/IEBus: iebus_decode.py (--crib finds the now-playing
-             payload across a track change), iebus_synth.py (--selftest, --demo)
+tools/iebus/ the same for GA-Net/IEBus: iebus_decode.py (--text prints now-playing
+             fields, --crib finds payloads that change), iebus_synth.py (--selftest)
 ```
 
 ## Licence

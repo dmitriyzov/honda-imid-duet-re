@@ -31,9 +31,11 @@ patched to report as iPod (the sibling **honda-sasanqua-re** repo's masquerade).
 - **GA-Net — the now-playing text.** The head unit's sub-CPU sends track text through its
   on-chip IEBus controller as class-`0x60` messages, 16 bytes of a field each, page `0x22` for
   iPod (read from the firmware; layout and checksum in honda-sasanqua-re
-  `docs/notes/SubCPU-DisplayTask-0x1d-which-wire.txt`). No GA-Net byte has been captured on the
-  car yet; that capture shows which field ID (`0xB8`–`0xBF`) is title, artist and album, the text encoding and the iMID's address. Front end
-  and decoder: [../reference/ga-net.md](../reference/ga-net.md), `../tools/iebus/`.
+  `docs/notes/SubCPU-DisplayTask-0x1d-which-wire.txt`). A stock-radio capture (2026-12-17) has
+  since MEASURED the format: ~39 µs/bit, text in UTF-16BE, field IDs `B8` title, `B9` album,
+  `BA` artist, `BD` genre, `BE` composer. Still to capture: the display-audio HU itself and the
+  iMID's address there. Front end and decoder: [../reference/ga-net.md](../reference/ga-net.md),
+  `../tools/iebus/` (`--text`).
 - **B_CAN — the clock, not text.** Measured: the head unit sends three messages on B_CAN and
   none carries track text (honda-sasanqua-re `docs/notes/BCAN-RESULT-no-text-on-bcan.txt`). One
   of them, `0x16F97D54`, is the HU's wall clock, which the bridge can use as its time source.

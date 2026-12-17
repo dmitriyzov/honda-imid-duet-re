@@ -1,262 +1,98 @@
-HAND-OFF: reverse-engineer + capture GA-Net now-playing
-=======================================================
-2026-12-05. Operational companion to reference/ga-net.md (physical layer + frame
-format + prior art - READ THAT FIRST, do not re-derive it) and to the HU-firmware
-findings in the honda-sasanqua-re repo. This file is the "where we are / what to do
-next" hub for GA-Net across BOTH repos. Confidence is graded MEASURED / INFERRED /
-OPEN throughout - keep it honest, do not collapse the grades.
+HAND-OFF: GA-Net now-playing -- capture, decode, and what is left
+=================================================================
+Current state as of 2026-12-17. Operational companion to reference/ga-net.md (physical
+layer, measured timing, message format, prior art -- READ THAT FIRST) and to the
+HU-firmware findings in honda-sasanqua-re. Grades: MEASURED / INFERRED / OPEN; keep them
+honest.
 
-ADDED LATER THE SAME DAY (so a resuming reader knows what is new):
-  * The LINK LAYER IS NOW WRITTEN DOWN, read out of the uPD6708 datasheet rather
-    than inferred: bit cell, frame fields, parity, ACK polarity, control codes.
-    reference/ga-net.md -> "The frame, bit by bit". Do not re-derive it either.
-  * A DECODER EXISTS: tools/iebus/iebus_decode.py (+ iebus_synth.py to validate it
-    on the bench). Step 4 of the procedure below is no longer a hand-wave. Decoding
-    is tested end to end against synthetic mode-0 captures, and tested NOT to
-    hallucinate frames out of this project's non-IEBus DUET captures. It has never
-    seen real GA-Net, because nobody has captured any yet.
-  * The timing contradiction in the old notes is RESOLVED, not papered over: mode 0
-    is ~163 us/bit AND "approx 3.9 Kbps", because that kbit/s figure is the PAYLOAD
-    rate at maximum frame size. Both numbers were right. See ga-net.md.
-  * Track B (firmware) has read the message layout off the HU: on-chip IEBus
-    controller, Honda header, checksum, class-0x60 text messages. A capture now has a
-    prediction to check against. See TRACK B.
-  * STILL TRUE AND STILL THE POINT: not one GA-Net byte has been observed on this
-    car. Everything below Track A is preparation, and Track A is unblocked.
+WHERE WE ARE
+  * GA-Net CAPTURED AND DECODED ON THE CAR (MEASURED, 2026-12-17): stock screenless radio
+    + stock iMID, iPhone in iPod mode on the iMID's USB, LM339 front end, FX2 analyzer at
+    2 MS/s. 625 frames, every parity bit and every message checksum good. All four track
+    changes decode to readable title/album/artist/genre/composer, Cyrillic included.
+  * Timing is ~39 us/bit (mode-2 class), NOT the mode-0 ~163 us/bit the desk research
+    expected. Start bit = ~170 us DRIVEN pulse. GA-Net is faster than DUET.
+  * On the stock radio the text flows 0x132 -> radio 0x100 (class 0x60, UTF-16BE, field
+    IDs B8 title / B9 album / BA artist / BD genre / BE composer). 0x132 is INFERRED to be
+    the iMID's USB side. The radio then draws it on the iMID over DUET.
+  * The boot enumeration matches the display-audio HU's firmware exactly (broadcast
+    0x100 -> 0x1FF {00 30}; replies starting 0x01). Same checksum formula, same field IDs.
+  * tools/iebus/iebus_decode.py now decodes this bus (--stats, --text, --messages,
+    --crib); iebus_synth.py --selftest checks it against values copied from the capture.
 
-WHY GA-Net (the one-line problem)
-  The car has a 2015-16 display-audio (CarPlay) HU driving a 2012-14 iMID. The iMID
-  shows no now-playing from the new HU. By elimination the now-playing text is on
-  GA-Net:
-    - B_CAN measured EMPTY of track text (sasanqua BCAN-RESULT-no-text-on-bcan.txt;
-      MEASURED, good multi-node listen-only capture).
-    - The display-audio iMID connector has exactly two data buses, GA-Net + B_CAN,
-      and its DUET pins are marked "not used" (IMID_15 pinout).
-    => GA-Net is the remaining candidate (INFERRED by elimination; not yet a single
-       GA-Net byte observed on THIS car).
-  Good news: the 2012-14 DUET iMID ALSO has the GA-Net pins (A11/A27), so it can be
-  the GA-Net slave, and for CD/iPod/USB the HU may already be emitting text at it on
-  GA-Net - a bridge could then be read-GA-Net -> write-DUET with NO firmware patch.
+WHAT IS LEFT (OPEN)
+  1. CAPTURE THE DISPLAY-AUDIO (CarPlay) HU with the repaired harness, iPod/USB source.
+     Expected (INFERRED from its firmware): the HU is master 0x100 and SENDS class-0x60
+     text to the iMID's address; page 0x22 = iPod. The capture gives its direction, the
+     iMID's address/logical device, and whether the old iMID registers with it at all.
+     The three earlier new-HU / stock-radio captures were taken with a half-seated BUS-
+     pin and are void.
+  2. Identify 0x119 (registers at boot, then quiet) -- low priority.
+  3. Bridge design: read GA-Net, write DUET (reference/duet-nowplaying-protocol.md,
+     "iPod source"). Both text encodings are UTF-16BE, so the bridge copies strings.
+  4. CarPlay still emits no track metadata on any bus: that remains the firmware-patch
+     strand (honda-sasanqua-re DESIGN-Output-CarPlay-As-iPod.txt), independent of this.
 
-TWO TRACKS (independent; either can go first)
-  TRACK A - CAPTURE the live bus in the car  (cheap, definitive; recommended next).
-  TRACK B - FIRMWARE RE of how the HU builds GA-Net (in sasanqua; partly blocked).
+CAPTURE PROCEDURE (what worked)
+  PINS -- probe the HU side, 12-pin connector D on the display-audio HU:
+    GA BUS+ = D7, GA BUS- = D1, SH GA BUS = D2 (leave alone)
+    (also D8 GA SYS ON, D12 GA+B, D6 GA GND). iMID end: A27 / A11 / A12.
+  1. Meter D7 and D1 to chassis at ACC: each about 2.5 V (datasheet common mode
+     2.25-2.75 V). Anything outside 0-3.5 V is outside the LM339 input range: stop.
+  2. Front end: the biased LM339 in reference/ga-net.md ("The comparator to build"),
+     R1-R5 as named there, powered from the laptop via the ESP32 (VIN ~4.7 V, 3V3) so
+     it is live before key-on. Rig ground clipped to chassis. NO 120 ohm terminator.
+  3. Analyzer at 2 MS/s or more (the ~6 us gaps need it). Start recording with the key
+     OFF, then ACC: the first second holds the enumeration.
+  4. Play USB/iPod tracks with known titles; change tracks a few times.
+  5. Export CSV and run, from this repo:
+        python3 -I tools/iebus/iebus_decode.py capture.csv --stats   # ~39 us, ~100% parity
+        python3 -I tools/iebus/iebus_decode.py capture.csv --text
+        python3 -I tools/iebus/iebus_decode.py capture.csv --messages
+  WHAT "GOOD" LOOKS LIKE: --stats reports a bit period near 39 us and nearly every
+  parity bit good; --messages shows "ok" checksums.
 
-==================================================================================
-TRACK A - IN-CAR GA-Net CAPTURE  (turnkey)
-==================================================================================
-WHY IN THE CAR (not the bench): IEBus is a polled master/slave bus. The HU (master)
-  generally will NOT stream now-playing frames until a slave enumerates/acks. On a
-  bare bench with nothing answering you capture polling at best. So: in the car,
-  with an iMID connected as the slave. Your existing 2012-14 DUET iMID has A11/A27
-  and serves as that slave - you do NOT need the newer iMID to make the HU talk.
+PITFALLS
+  * A HALF-SEATED PIN LOOKS LIKE A PROTOCOL MYSTERY. Three captures showed only identical
+    340-620 us pulses, a 2 s burst rhythm, and zero frames; moving the comparator
+    threshold changed the pulse WIDTH. That is a slow, smeared signal on the wire -- the
+    BUS- pin of the owner's adapter harness was not seated. Meter each lead (~2.5 V to the
+    rig ground) before theorising. The burst rhythm was real traffic; only the edges were
+    destroyed.
+  * The DMM reading taken with that bad pin (BUS+ 2.47 V, BUS- 2.62 V, i.e. -150 mV idle)
+    is not a property of the bus. Do not design thresholds from it.
+  * Do not assume mode 0 from community write-ups or the uPD72042B (modes 0/1 only):
+    measure the bit period. The decoder reports it.
+  * Never use an RS-485 receiver (MAX485, SN65HVD11): its ~200 mV threshold sits above the
+    120 mV logic-0 level.
+  * ABLATION IS ONE-DIRECTIONAL: pulling A11/A27 and seeing something vanish proves a GA-Net
+    receiver; something still appearing proves only that the path is unused in that
+    configuration.
 
-PINS -- PROBE THE HU SIDE. The owner works the HEAD-UNIT plugs (closer/easier);
-the iMID (A32 plug) is tucked away. On the 2015-16 display-audio HU, GA-Net is the
-12-pin connector D, referenced BY SIGNAL NAME:
-  GA BUS+    = D7
-  GA BUS-    = D1
-  SH GA BUS  = D2  (shield)    (also D8 GA SYS ON, D12 GA+B, D6 GA GND)
-  METER GA BUS+ (D7) and GA BUS- (D1) to chassis BEFORE connecting anything. Confirm
-  a low-voltage signal pair (see ga-net.md: logic 1 <=20 mV diff, logic 0 >=120 mV).
-  (Same signals at the iMID end if ever needed there: GA BUS- = A11, GA BUS+ = A27,
-  shield = A12 -- but probe the HU D-connector, not the iMID.)
+ALBUM ARTWORK (see sasanqua USB-Artwork-to-iMID-MiconMsg.txt)
+  The display-audio HU's firmware has no image path to the iMID (INFERRED-strong). The
+  stock-radio capture showed no image traffic either: only text, elapsed time and short
+  status messages. A large sustained burst after a track change on the new HU would
+  overturn the inference.
 
-INSTRUMENT -- READ THIS BEFORE BUYING OR WIRING ANYTHING.
-  !! THE ANALYZER ON HAND CANNOT DO STEP 1 OF THE OLD ADVICE. It is an FX2 /
-     Saleae-Logic-1 CLONE: DIGITAL ONLY, no analog channels at any price, fixed
-     ~1.4-1.5 V threshold (established by measurement during the B_CAN work). A
-     >1 V threshold against a 120 mV swing reads a FLAT LINE. Genuine Saleae Logic
-     4/8/Pro have analog; clones never do. The RPi3 (3.3 V CMOS GPIO, no usable ADC)
-     and the USB-CAN dongle (IEBus is not CAN) do not help either. So the analog
-     path below is documented for completeness and for anyone reading with different
-     hardware - it is NOT the route here.
-  Order of attack for THIS rig (cheapest first):
-  1. DMM, FREE, DO THIS FIRST. GA BUS+ (D7) and GA BUS- (D1) to chassis at ACC. Confirms the pins are
-     the right ones and alive (not stuck at 0 V or 12 V). Expect both near
-     2.25-2.75 V (the uPD72042B datasheet's common mode). Anything outside 0-3.5 V
-     is outside the LM339's input range: stop and find out why.
-  2. BUILD THE BIASED LM339 COMPARATOR in reference/ga-net.md ("The comparator to
-     build"): one LM339 section, 10k inputs, 390k bias, 1M hysteresis, 10k pull-up to
-     3.3 V, V+ at 5 V, NO 120 ohm terminator. It is sigrok's public-domain schematic
-     with a threshold added -- as published that one compares at 0 mV, which is where
-     an idle IEBus pair sits. Output: one logic-analyzer channel or an ESP32 GPIO. NOTE: the sigrok DECODER is not in mainline
-     libsigrokdecode (verified) and its page documents mode 2 / 39 us -- Toyota, not
-     Honda. Use tools/iebus/iebus_decode.py, which is mode-0 tested. So the circuit
-     is borrowed; the software is ours.
-  2b. A TRIMPOT in place of the 390k bias (sweep the threshold), IF the design above
-     comes up empty. This is the
-     REAL front end, not a throwaway test rig: the bridge needs it anyway, since the
-     ESP32's 3.3 V CMOS GPIOs are exactly as blind to 120 mV as the analyzer is. The
-     trimpot substitutes a SEARCH for a measurement - sweep the threshold until bits
-     appear - which is what buys you a result without a scope. 163 us bits are
-     trivial for it and its RMT peripheral exists to capture pulse trains. Dump RMT
-     as "duration_us,level" and decode with iebus_decode.py --pulses (that input
-     mode exists for exactly this rig). Do NOT substitute an RS-485 receiver
-     (MAX485, SN65HVD11) - its ~200 mV threshold sits ABOVE the 120 mV logic-0
-     level. The ESP32's ADC1 can also take a crude analog look (~10-50 kSa/s is
-     plenty, ~0.8 mV/LSB makes 120 mV ~150 counts) - noisy and nonlinear, but enough
-     for go/no-go; ADC2 is unusable with WiFi on.
-  3. A SCOPE IS INSURANCE, NOT A PREREQUISITE. Buy one only if stuck. What it buys
-     is DISAMBIGUATION: if nothing appears you otherwise cannot tell wrong-pins from
-     wrong-threshold from idle-bus from miswired from dead-input - the same ambiguity
-     that cost two failed B_CAN captures. If bought: 2 channels, >=10-20 mV/div, A-B
-     math. BANDWIDTH IS IRRELEVANT (163 us bits are ~6 kHz); vertical sensitivity is
-     the only spec that matters, and 2 channels matter because probing one leg
-     single-ended may show nothing. Measure the REAL swing first - the 20/120 mV
-     figures are RECEIVER TOLERANCES, not driver output. If the swing turns out to be
-     volts, the existing analyzer may suffice and no comparator is needed.
-  4. Proper silicon if you go further: Renesas HA12240 IEBus transceiver. No
-     off-the-shelf GA-Net/IEBus sniffer exists; the only prior art is a 2007 PIC
-     AVC-LAN sniffer using an LM393 as the bus receiver.
-  FOR COMPLETENESS, the analog path if you ever have a genuine analog-capable
-  analyzer: ANALOG mode on GA BUS+ (D7) / GA BUS- (D1), difference the two channels in software
-  (iebus_decode.py does it, Schmitt at the datasheet's 20/120 mV). ~20 mV/count
-  makes a 120 mV swing ~6 counts: good enough to answer "is the bus alive and does
-  it track playback", marginal for a decode you intend to build on.
-  Sample rate: U is ~54 us (bit ~163 us), so 50 kS/s already gives ~2700 samples per
-  period. For a DIGITAL/comparator capture 1 MS/s is harmless. For an ANALOG capture
-  it is actively bad: Saleae analog export writes one CSV ROW PER SAMPLE (not per
-  transition), so 1 MS/s x 2 ch x 30 s is a multi-GB file containing nothing extra.
-  CAPTURE ANALOG AT 50-200 kS/s. (The decoder streams, so a huge file still works -
-  just do not make one.)
+FIRMWARE CROSS-REFERENCE (honda-sasanqua-re)
+  AUTHORITATIVE: docs/notes/SubCPU-DisplayTask-0x1d-which-wire.txt (frame layout,
+  checksum, enumeration, text sender) and SubCPU-RTOS-Dispatch-Map.txt. The V850 sub-CPU
+  drives GA-Net with its on-chip IEBus controller (@0xFFFFF360); there is no external
+  protocol chip. Main-CPU WinCE is bus-agnostic (Resona notify -> RN_GADISP). The HU's
+  clock goes to the cluster on B-CAN (0x16F97D54), not GA-Net. Rebuild the annotated
+  sub-CPU program with tools/ghidra/rebuild-crv-bcan.sh (never AnalyzeAll after
+  FixCA850Glue).
 
-PROCEDURE (crib method - same as what cracked DUET and was tried on B_CAN):
-  1. HU connected to the car harness, DUET iMID connected (the GA-Net slave). Play a
-     source that EMITS text with KNOWN titles - a CD with titles you know is best
-     (repeatable), iPod/USB secondary. NOT CarPlay (emits no track metadata - see
-     crv-duet-metadata-source-gap / BCAN notes).
-  2. Probe GA BUS+ (D7) / GA BUS- (D1) on the HU connector. START RECORDING WITH THE KEY
-     OFF, then key to ACC/ON, and capture >=30 s. The first ~1-2 s after the HU starts
-     are its device enumeration (sasanqua SubCPU-DisplayTask-0x1d-which-wire.txt,
-     ENUMERATION): a broadcast 0x100 -> 0x1FF {0x00, ck}, then each device's reply
-     starting 0x01/0x09 carrying its logical-device IDs. The reply's sender is the iMID's
-     unit address. The front end must be powered from the laptop (ESP32 USB), not ACC,
-     so it is live before key-on.
-  3. CHANGE TRACK mid-capture. The bytes that change on the track boundary are the
-     now-playing payload (the crib). Repeat with a 2nd known title to confirm.
-  4. Decode it with tools/iebus/ IN THIS REPO (new 2026-12-05; no Wireshark, no
-     external deps, stdlib only):
-        python3 -I tools/iebus/iebus_decode.py capture.csv --stats   # did it slice?
-        python3 -I tools/iebus/iebus_decode.py capture.csv --crib    # find the crib
-     It eats either an ANALOG two-column export (differences the pair, Schmitt at the
-     datasheet's 20/120 mV) or a one-column COMPARATOR export, auto-detects probe
-     polarity, and SELF-CALIBRATES the bit period from the pulse-width histogram
-     instead of trusting a constant. --crib groups frames by (bcast, master, slave,
-     control) and brackets the payload bytes that moved between consecutive frames in
-     a group - i.e. it does step 3's job for you.
-     RUN --stats FIRST, ALWAYS. It prints the implied bit period against all three
-     IEBus modes and the parity pass rate. Mode 0 should land within a few percent of
-     163 us/bit with nearly every parity bit good. A poor mode match or a low parity
-     rate means THE SLICING IS WRONG, not that the car is broken - fix it with --unit
-     / --hi / --lo, or go build the comparator, before you believe one byte.
-     VALIDATE THE PIPELINE ON THE BENCH FIRST, so you do not burn the car trip:
-        python3 -I tools/iebus/iebus_synth.py --selftest        # round-trips frames
-        python3 -I tools/iebus/iebus_synth.py --demo demo.csv   # known-good capture
-     then decode demo.csv and confirm you get the frames its header names.
-     The link layer (bit cell, addresses, control, length, per-byte ACK, parity) is
-     SOLVED and is now WRITTEN DOWN, read straight out of the uPD6708 datasheet, in
-     reference/ga-net.md -> "The frame, bit by bit". Only Honda's MESSAGE CATALOG is
-     unpublished, and that is what the crib recovers.
-     Four conventions that silently corrupt a decode if you get them backwards, all
-     handled by the tool but worth knowing when reading raw bits:
-       - the broadcast bit is 0 FOR broadcast, 1 for ordinary;
-       - the acknowledge bit is INVERTED: A=0 is ACK, A=1 is NAK;
-       - message length 0x00 means 256 BYTES, not zero (there is no zero encoding);
-       - logic 1 is the QUIET bus, so an idle bus reads as a run of 1s.
-     External prior art still useful for cross-checking (ga-net.md): the
-     AVCLAN-Mockingboard Wireshark IEBus dissector and flux242's sniffer.
-  WHAT "YES" LOOKS LIKE: differential activity on the pair that tracks playback;
-     a frame whose payload changes at each track change and contains your known
-     title (try ASCII, then the firmware's source-code mapping below).
-  WHAT "NO" LOOKS LIKE: only periodic polling, no payload that tracks the track ->
-     enumeration may not have happened (try the newer iMID as slave), or revisit the
-     elimination (the iMID may pull some data over its own USB - see ga-net.md Q1/Q2).
-
-FIRMWARE CROSS-REFERENCE to line the capture up against (from sasanqua RE):
-  The HU sub-CPU shapes now-playing as compact 3-byte commands {code, data, group}
-  (decoded in sasanqua FUN_0003a03c). Source -> code map seen: 0x22=iPod, 0x23=BTA,
-  0x34=CarPlay (GADISP meter source codes); group byte mostly 0x07, some 0x06/0x01.
-  Expect the on-wire GA-Net payload to carry these or a close relative. Matching the
-  captured bytes to this structure is the fastest route to the field layout.
-
-  ALBUM ARTWORK - updated 2026-12-10, see sasanqua USB-Artwork-to-iMID-MiconMsg.txt.
-  EXPECT NO IMAGE on GA-Net from this HU. Static analysis finds no image path from
-  the main CPU to the sub-CPU's display task: text + a HasArtwork flag only. The
-  MiconMsg group 0x27 artwork family runs the other way (HU pulls from a USB unit)
-  and nothing on this car uses it. INFERRED-strong.
-  DO anyway: capture across a track change. Text frames are small; a big sustained
-  burst right after the change would overturn the inference - flag it if seen.
-
-==================================================================================
-TRACK B - FIRMWARE RE (honda-sasanqua-re repo; current state 2026-12-09)
-==================================================================================
-AUTHORITATIVE: honda-sasanqua-re/docs/notes/SubCPU-DisplayTask-0x1d-which-wire.txt and
-  SubCPU-RTOS-Dispatch-Map.txt (sub-CPU), GaNet-MiconMsgLib-and-BusAgnostic.txt (main CPU).
-  Short version:
-   - Main-CPU WinCE is bus-agnostic; all now-playing is a Resona notify to RN_GADISP
-     (part 0x36) on the V850 sub-CPU, which alone drives the iMID wire.
-   - The sub-CPU drives GA-Net with its ON-CHIP IEBus controller (registers @0xFFFFF360:
-     own address, slave address, control, length, data). There is no external IEBus
-     protocol chip, so reading board markings near connector D would show a bus
-     driver/receiver at most. The clocked-serial blocks (CSIB @FD90/FDA0/FDB0) are other
-     device links, not GA-Net.
-   - MESSAGE LAYOUT, read from the firmware (MEASURED):
-       master 0x100 (HU) -> slave 0x100+n or broadcast 0x1FF, control 0xF
-       data: [class][page/sub][logical device][flags][..][opcode][args..][checksum]
-       checksum = (0x8F unicast | 0x0F broadcast) + L + sum(data) + swap(0x100) + swap(dest),
-                  swap(a) = ((a>>4) + (a<<4)) & 0xFF, 8-bit
-       reply = {0x80, checksum}
-       track text = class 0x60 (0x68), 25 bytes: page (0x22 iPod, 0x23 BTA, 0x34 CarPlay),
-                    logical device (displays 0x01/0x11/../0x61), byte 5 = FIELD ID
-                    (iPod: 0xB8 0xB9 0xBA 0xBF, plus 0xBD 0xBE), byte 7 = line | chunk<<4,
-                    then 16 bytes of the field (pre-filled 0xFF). Max 32 bytes per field.
-     Messages run up to 31 data bytes; in mode 0 the controller splits them across 16-byte
-     frames. tools/iebus/iebus_decode.py --messages joins the frames, checks this checksum
-     and unpacks class-0x60 text (self-tested: iebus_synth.py --selftest).
-   - STILL NEEDS A CAPTURE: which iPod field ID is title/artist/album, the text encoding,
-     the iMID's unit address (n) and logical devices, and the bus mode on this car.
-   - UARTA1, the only slow-8E1 (DUET-format) channel, is never used by this build, and the
-     display-audio iMID variant has no DUET pins: no native DUET output.
-   - The HU's clock goes to the cluster on B-CAN (0x16F97D54), not GA-Net.
-
-HOW TO RUN THE GHIDRA RE (reproducible)
-  Rebuild the fully annotated sub-CPU program with
-    honda-sasanqua-re/tools/ghidra/rebuild-crv-bcan.sh
-  and query the pre-decompiled dump with rg. Details and the two headless traps (run from
-  the script directory; never AnalyzeAll after FixCA850Glue): honda-sasanqua-re/tools/
-  ghidra/README.md.
-
-==================================================================================
-DECISION TREE
-==================================================================================
-  Capture shows now-playing frames on GA-Net:
-    -> decode format (crib + IEBus dissector), map to the 3-byte {code,data,group}
-       artifact -> build the bridge: read GA-Net, write DUET to the installed iMID.
-       For CD/iPod/USB this may need NO firmware patch. (CarPlay still emits no
-       metadata -> that remains the firmware-patch enhancement, separate problem.)
-  Capture shows GA-Net silent / only polling:
-    -> try the newer (display-audio) iMID as the slave to force enumeration;
-       if still nothing, revisit the elimination (iMID-USB path; see ga-net.md Q1/Q2)
-       and reconsider Track B.
-
-REPO DECISION (why no separate GA-Net repo)
-  GA-Net is two halves of the two existing repos, not its own thing:
-   - bus-level (physical layer, capture rig, decode, frame format, THIS handoff) =
-     honda-imid-duet-re  (already owns reference/ga-net.md + the DUET sister protocol
-     + the bridge/).
-   - firmware-side (how the HU builds/drives GA-Net) = honda-sasanqua-re.
-  A third repo would fragment the story and duplicate LICENSE/LEGAL/README overhead.
-  Keep the two; cross-link. This file + ga-net.md are the GA-Net entry points.
+REPO SPLIT
+  Bus level (capture rig, decode, message format, this file) = honda-imid-duet-re.
+  Firmware side (how the HU builds GA-Net) = honda-sasanqua-re. Cross-link, don't merge.
 
 CROSS-LINKS
-  reference/ga-net.md                         (physical layer, pins, FRAME FORMAT, prior art)
-  tools/iebus/iebus_decode.py                 (capture -> frames; --stats, --crib)
-  tools/iebus/iebus_synth.py                  (--selftest, --demo: validate on the bench)
+  reference/ga-net.md                         (measured timing + message format, rig, prior art)
+  tools/iebus/iebus_decode.py                 (capture -> frames/messages/text)
+  tools/iebus/iebus_synth.py                  (--selftest incl. captured vectors, --demo)
   docs/01-duet-imid-bridge.md                 (bridge design; DUET sister protocol)
   reference/duet-nowplaying-protocol.md       (the DUET format the bridge writes)
-  ../honda-sasanqua-re/docs/notes/SubCPU-DisplayTask-0x1d-which-wire.txt  (HU firmware)
+  ../honda-sasanqua-re/docs/notes/SubCPU-DisplayTask-0x1d-which-wire.txt
   ../honda-sasanqua-re/docs/notes/GaNet-MiconMsgLib-and-BusAgnostic.txt
-  ../honda-sasanqua-re/tools/ghidra/          (the RE scripts)
-  memories: crv-ganet-is-the-text-bus, crv-ga-net, crv-duet-decoded,
-            crv-duet-metadata-source-gap
