@@ -21,28 +21,14 @@ so a bridge that writes the new title directly will leave the previous song on s
 on every skip. Measured sequence in
 [../reference/duet-nowplaying-protocol.md](../reference/duet-nowplaying-protocol.md).
 
-The **metadata source** is the head unit's existing iPod now-playing path, with CarPlay
-patched to report as iPod (the sibling **honda-sasanqua-re** repo's masquerade).
+The **metadata source is the iPhone itself**, read over Bluetooth LE (Apple Media Service);
+see "Chosen metadata source" below. The head unit is not involved and needs no patch.
 
-⚠ **That path is not DUET.** The 2015-16 display-audio head unit has **no DUET pins at all**
-(`NAVI_15.pdf`: zero occurrences of the word). Its links to an iMID are **GA-Net** (`D1` GA BUS- /
-`D7` GA BUS+) and **B_CAN** (`C3` B-CAN_L / `C13` B-CAN_H). What each carries:
-
-- **GA-Net — the now-playing text.** The head unit's sub-CPU sends track text through its
-  on-chip IEBus controller as class-`0x60` messages, 16 bytes of a field each, page `0x22` for
-  iPod (read from the firmware; layout and checksum in honda-sasanqua-re
-  `docs/notes/SubCPU-DisplayTask-0x1d-which-wire.txt`). A stock-radio capture (2026-12-17) has
-  since MEASURED the format: ~39 µs/bit, text in UTF-16BE, field IDs `B8` title, `B9` album,
-  `BA` artist, `BD` genre, `BE` composer. Still to capture: the display-audio HU itself and the
-  iMID's address there. Front end and decoder: [../reference/ga-net.md](../reference/ga-net.md),
-  `../tools/iebus/` (`--text`).
-- **B_CAN — the clock, not text.** Measured: the head unit sends three messages on B_CAN and
-  none carries track text (honda-sasanqua-re `docs/notes/BCAN-RESULT-no-text-on-bcan.txt`). One
-  of them, `0x16F97D54`, is the HU's wall clock, which the bridge can use as its time source.
-
-So the bridge reads GA-Net (and optionally B_CAN for the time) and writes DUET. Nothing below
-blocks on CarPlay: any source that already shows on the HU's iPod screen exercises the same
-path.
+Why not the head unit: the 2015-16 display-audio head unit has **no DUET pins at all**
+(`NAVI_15.pdf`). Its now-playing text goes out on **GA-Net**, and only to devices that
+announce themselves as a display, which the old iMID side does not (MEASURED 2026-12-17,
+firmware + capture; [../reference/ga-net.md](../reference/ga-net.md)). B_CAN carries its
+clock (`0x16F97D54`), not text. Both are documented as dead ends for text, not as the plan.
 
 - [`esp32-duet-tx/esp32-duet-tx.ino`](esp32-duet-tx/esp32-duet-tx.ino) — **the bridge**
   for the permanent in-car install: iPhone now-playing over Bluetooth LE ([`ams.h`](esp32-duet-tx/ams.h))
@@ -63,8 +49,8 @@ path.
 
 **You do not need an ESP32 to test.** DUET is ordinary 19,200 **8E1** serial, so a $5 USB-TTL
 adapter plus `duet_send.py` does everything the sketch does, with a prompt instead of a
-firmware flash. The ESP32 only earns its place in the finished install, where the bridge has
-to run standalone in the car and read the head unit's bus for itself.
+firmware flash. The ESP32 earns its place in the finished install, where the bridge runs
+standalone in the car and reads the iPhone over Bluetooth.
 
 ## Chosen metadata source (2026-12-17): the iPhone itself, over Bluetooth LE
 
