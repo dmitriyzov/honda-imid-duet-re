@@ -72,8 +72,8 @@ INPUT. Saleae CSV, either flavour; the format is auto-detected.
     "level,duration_us" --
     pass --pulses-swapped -- and a leading non-numeric header line is skipped.
   Sample rate: the shortest feature is the ~6 us low after a 0 bit, so capture at
-  2 MS/s or more (the car capture used 2 MS/s; the Saleae software also asks for at
-  least 2 MS/s). 500 kS/s gives only ~3 samples on that low -- too marginal. This
+  2 MS/s for margin (the Saleae software also asks for it). 500 kS/s (~3 samples on that
+  low) still decoded a car capture with every parity bit good, so it works. This
   reader streams, so big files decode in flat memory. (A pulse list has no sample rate;
   the ESP32 RMT's 1 us tick is fine, a coarser one is not.)
 
@@ -762,6 +762,12 @@ def print_stats(runs, cal, frames, flipped, sign, analog):
         if poor:
             print("              WARNING: that is a poor match to any mode. Suspect noise,")
             print("                       a bad probe contact, or that this is not IEBus.")
+    highs = [w for l, _, w in runs if l == 1]
+    if not frames and highs and statistics.median(highs) > 150e-6:
+        print("              LIKELY A LEAD OFF THE BUS: nearly every pulse is a long, same-width")
+        print("              hump (median %.0f us) and no 20/33 us bits exist. On the CR-V this"
+              % (statistics.median(highs) * 1e6))
+        print("              was a half-seated harness pin; meter each lead.")
     ok = [f for f in frames if f.get("master") is not None and not f["errors"]]
     clean = [f for f in ok if not f["parity_bad"]]
     print("frames        %d burst(s), %d parsed, %d with every parity bit good (%.0f%%)"

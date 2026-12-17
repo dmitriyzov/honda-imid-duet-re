@@ -42,7 +42,7 @@ CAPTURE PROCEDURE (what worked)
   2. Front end: the biased LM339 in reference/ga-net.md ("The comparator to build"),
      R1-R5 as named there, powered from the laptop via the ESP32 (VIN ~4.7 V, 3V3) so
      it is live before key-on. Rig ground clipped to chassis. NO 120 ohm terminator.
-  3. Analyzer at 2 MS/s or more (the ~6 us gaps need it). Start recording with the key
+  3. Analyzer at 2 MS/s for margin (500 kS/s also decoded cleanly). Start recording with the key
      OFF, then ACC: the first second holds the enumeration.
   4. Play USB/iPod tracks with known titles; change tracks a few times.
   5. Export CSV and run, from this repo:
@@ -59,6 +59,10 @@ PITFALLS
     BUS- pin of the owner's adapter harness was not seated. Meter each lead (~2.5 V to the
     rig ground) before theorising. The burst rhythm was real traffic; only the edges were
     destroyed.
+    SIGNATURE (seen with BOTH radios whenever a lead was off the bus): every high pulse the
+    same ~340 us (R3 fitted) or ~540-620 us (R3 removed), mostly ~3.95 ms apart, in bursts
+    every ~2.0 s, zero frames. A good capture of the same car has NO pulses that long except
+    170 us start bits. iebus_decode.py --stats now flags it.
   * The DMM reading taken with that bad pin (BUS+ 2.47 V, BUS- 2.62 V, i.e. -150 mV idle)
     is not a property of the bus. Do not design thresholds from it.
   * Do not assume mode 0 from community write-ups or the uPD72042B (modes 0/1 only):

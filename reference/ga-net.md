@@ -266,9 +266,9 @@ What actually works, cheapest first:
 4. **Do not use a plain RS-485 receiver** (MAX485, SN65HVD11). Their ±200 mV threshold sits
    *above* the 120 mV logic-0 level.
 
-**Sample rate: 2 MS/s or more.** The shortest feature is the ~6 µs quiet gap after a 0 bit; at
-500 kS/s that is about three samples, which is too marginal (the Saleae software itself asks for
-at least 2 MS/s). The good car capture used 2 MS/s. For an *analog* capture keep the file size in
+**Sample rate: 2 MS/s for margin.** The shortest feature is the ~6 µs quiet gap after a 0 bit,
+about three samples at 500 kS/s. Both rates worked on the car: a 2 MS/s and a 500 kS/s capture
+each decoded with every parity bit good. The Saleae software asks for at least 2 MS/s. For an *analog* capture keep the file size in
 mind: Saleae analog exports one row per sample, not per transition.
 
 Differencing two Saleae *analog* channels in software is roughly 20 mV per count, which makes a
