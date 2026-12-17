@@ -87,10 +87,10 @@ Lessons for the bridge:
 - Fields often exceed the iMID's 32 characters (YouTube titles ~100) and must be cut to fit.
 - The queue position can feed the iMID's track counter when the app provides it.
 
-Whether AMS reports the songs that **CarPlay**
-plays is still INFERRED (CarPlay plays from the iPhone's own now-playing session), not documented
-by Apple and not found reported anywhere. Test: in the car, ESP32 on the laptop's USB with
-CarPlay running; titles printed on track changes make it MEASURED.
+CarPlay test MEASURED 2026-12-17 (in the car, wired CarPlay running, ESP32 on laptop USB):
+AMS reported every CarPlay track change (Apple Music, queue 145 -> 148 of 2252), Cyrillic
+included ("Лето", "Ты не верь слезам"), and the link stayed up the whole time. So the
+iPhone's now-playing reaches the bridge without any head-unit patch.
 
 ## Wiring
 
