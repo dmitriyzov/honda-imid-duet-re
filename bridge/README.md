@@ -61,6 +61,26 @@ adapter plus `duet_send.py` does everything the sketch does, with a prompt inste
 firmware flash. The ESP32 only earns its place in the finished install, where the bridge has
 to run standalone in the car and read the head unit's bus for itself.
 
+## Chosen metadata source (2026-12-17): the iPhone itself, over Bluetooth LE
+
+The display-audio head unit sends GA-Net text only to devices that declare a display ID, and
+the old iMID side does not (MEASURED: firmware + capture, see
+[../reference/ga-net.md](../reference/ga-net.md)). So the bridge does not read the head unit
+at all: the ESP32 pairs with the iPhone and reads now-playing through Apple's public **Apple
+Media Service (AMS)**: title, artist, album, duration, play state, elapsed time, and queue
+position when the app supplies it. No head-unit patch, no GA-Net hardware, no flashing.
+Limit: only what the phone plays (not FM/XM/CD).
+
+- [`esp32-ams-desktest/esp32-ams-desktest.ino`](esp32-ams-desktest/esp32-ams-desktest.ino)
+  — desk test. Prints what the phone reports to the Serial Monitor (115200); it does not
+  drive DUET yet. Needs NimBLE-Arduino 2.x (built with 2.5.2, ESP32 core 3.3.7). Pair from
+  the iPhone: Settings > Bluetooth > Other Devices > `CRV-iMID`.
+
+Status: COMPILES, not yet run against a phone. Whether AMS reports the songs that **CarPlay**
+plays is INFERRED (CarPlay plays from the iPhone's own now-playing session), not documented
+by Apple and not found reported anywhere. Test: in the car, ESP32 on the laptop's USB with
+CarPlay running; titles printed on track changes make it MEASURED.
+
 ## Wiring
 
 The signal names are the **head unit's** point of view, so they do **not** cross. Wiring by
