@@ -3,10 +3,11 @@
 the time it was seen (to the millisecond), so you can compare against the phone/car screen.
 
     python3 watch_log.py /path/to/ams-serial.log
+    python3 watch_log.py --title-only /path/to/ams-serial.log   # one line per title change
 
 Reads only lines appended after it starts. Ctrl-C to quit.
 """
-import sys, time, re, datetime
+import argparse, sys, time, re, datetime
 
 UPD = re.compile(r'^\[upd\] entity (\d) attr (\d)(?: \(was truncated\))?: "(.*)"$')
 NAMES = {(0, 0): "app", (0, 1): "state", (1, 0): "queue #", (1, 1): "queue of",
@@ -19,8 +20,15 @@ def stamp():
     return datetime.datetime.now().strftime("%H:%M:%S.%f")[:-3]
 
 
+TITLE_ONLY = False
+
+
 def show(line):
     m = UPD.match(line)
+    if TITLE_ONLY:
+        if m and (int(m[1]), int(m[2])) == (2, 2):
+            print(f"{CYAN}{BOLD}{stamp()}  {m[3]}{OFF}")
+        return
     if not m:
         if line.startswith("[ble]") or line.startswith("[ams]"):
             print(f"{DIM}{stamp()}  {line}{OFF}")
@@ -43,7 +51,13 @@ def show(line):
 
 
 def main():
-    path = sys.argv[1]
+    global TITLE_ONLY
+    ap = argparse.ArgumentParser(description="Live, timestamped view of an AMS desk-test log.")
+    ap.add_argument("log", help="serial log file written by the logger")
+    ap.add_argument("--title-only", action="store_true",
+                    help="print one line per title change and nothing else")
+    args = ap.parse_args()
+    TITLE_ONLY, path = args.title_only, args.log
     with open(path, "rb") as f:
         f.seek(0, 2)                                    # start at the end, like tail -f
         buf = b""
