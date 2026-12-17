@@ -1,54 +1,44 @@
-// CarPlay -> 2012-14 iMID bridge, DUET transmit side.
+// iPhone -> 2012-14 Honda iMID bridge.
 //
-// What this does today: drives the DUET_TX line (into the iMID) with now-playing frames at
-// 19200 8E1 (EVEN parity). The frame builder is duet_tx.h, verified byte-for-byte against captured
-// head-unit frames. That half is done and testable on its own.
+// Reads the iPhone's now-playing over Bluetooth LE (Apple Media Service, ams.h) and draws it on
+// the iMID over DUET as the iPod source (duet_tx.h): iPod icon, UTF-16 title / album / artist
+// (32 characters each), "<n> of <m>" counter and progress bar. No head-unit patch, no GA-Net.
+// AMS was measured working with wired CarPlay running (2026-12-17, bridge/README.md).
 //
-// What it does NOT do yet: get the metadata. The 2015-16 head unit sends track text over
-// GA-Net (IEBus), not B_CAN; B_CAN carries only its clock. A GA-Net reader needs the
-// front end in reference/ga-net.md and the message layout from a capture. Until then,
-// use MODE_SERIAL to prove out the DUET side. See bridge/README.md.
+// Behaviour:
+//   * Track change: waits SETTLE_MS after the last title/album/artist update (the phone sends
+//     the title before the album), then sends the head unit's full iPod track-change sequence
+//     (~1 s). The iMID ignores text that does not arrive inside that sequence.
+//   * While a track is showing: one status frame per second (elapsed, counter, progress bar).
+//     Paused = the bar stops. Counter = the phone's queue position when the app gives one,
+//     else "1 of 1"; no duration = full bar ("unknown"), per the owner's display policy.
+//   * No phone for PHONE_LOST_MS (or never connected): the idle keep-alive pair every ~5 s,
+//     which leaves the iMID on its clock screen. The status and the keep-alive are never mixed.
 //
-// The link is SYMMETRIC: both sides send DLE/STX/ETX frames and both ACK with 0x06.
-// At power-up the iMID polls with an op-0xd4 frame until something transmits. ACKing those
-// polls is OPTIONAL -- a Metra HDCC never answers and the iMID works anyway -- but this
-// sketch does it, because it stops the polling and keeps a capture readable.
+// Serial (115200):  p = print state   f = forget all phone bonds
+//                   t Title|Album|Artist = show a fake track (bench test without a phone)
 //
 // WIRING -- the signal names are the HEAD UNIT's point of view, so they do NOT cross:
-//   ESP32 TX  -> DUET_TX   (iMID A29 / radio B5)   the head unit transmits here
-//   ESP32 RX  <- DUET_RX   (iMID A13 / radio B4)   the iMID transmits here
-//   GND       -> SH_DUET (B15) or chassis
-// Wiring it by label alone inverts this and nothing works. Verified on the car 2026-11-22.
+//   ESP32 TX (GPIO17) -> DUET_TX   (iMID A29 / radio B5)   via a 3.3 V -> 5 V level shifter
+//   ESP32 RX (GPIO16) <- DUET_RX   (iMID A13 / radio B4)   OPTIONAL; if used, shift 5 V -> 3.3 V
+//   GND               -> bare chassis (SH_DUET B15 floats once the radio is gone)
+// The DUET_TX line idles at 5.1 V on this car: the level shifter is required, not optional.
 //
-// LEVELS: the line measured 5.1 V idle on this car, so a 3.3 V ESP32 pin MUST be level
-// shifted to 5 V -- this is not optional.
+// DUET_CONT (A30 / B14) must be ENERGISED or the iMID ignores everything: jumper harness A24
+// (ACC ~12 V) to B14, as the radio did. NEVER to a GPIO -- it is a static ~12 V line.
 //
-// DUET_CONT (A30 / B14) must be ENERGISED or the iMID never transmits at all and ignores
-// everything sent to it -- it is driven by the head unit, not by the car, so with the radio
-// removed the bridge must supply ACC-switched ~12 V to it (harness A24 is that ACC feed).
-// NEVER connect it to a GPIO: it is a static ~12 V line and will destroy a 3.3 V pin.
-
-// NOTE: tools/duet/duet_send.py is the reference implementation and is ahead of this
-// sketch -- it speaks the iPod/USB family (iPod icon, UTF-16 text, track counter, progress
-// bar), which is the preferred masquerade. duet_tx.h now has those builders too
-// (duet_send_ipod_field / duet_send_ipod_status); this sketch still drives the disc family.
+// Needs: ESP32 board package, library NimBLE-Arduino 2.x (built with 2.5.2).
+// Frame builders are checked against the Python encoder by tools/duet/check_duet_tx_h.py.
 
 #include "duet_tx.h"
+#include "ams.h"
 
-// ---- pick how metadata arrives -------------------------------------------------
-#define MODE_SERIAL 1     // type "Title|Artist|Album" into the USB serial monitor
-#define MODE_GANET  0     // read the head unit's GA-Net text messages (not implemented)
-
-static const int PIN_DUET_TX = 17;   // -> DUET_TX  (iMID A29 / radio B5), via level shifter
-static const int PIN_DUET_RX = 16;   // <- DUET_RX  (iMID A13 / radio B4)
-
-#define SEND_HEARTBEAT 1  // REQUIRED, not optional. Settled on the car: now-playing text
-                          // sent on its own is ACKed and then silently discarded. The iMID
-                          // only accepts text that arrives inside a track-change sequence,
-                          // with the ~1 s op-0x30 status frame present.
-                          // The status and the idle beacon are MUTUALLY EXCLUSIVE: send the
-                          // beacon only when nothing is playing, or the display flips to the
-                          // clock and back once per beacon.
+static const char* BLE_NAME       = "CRV-iMID";
+static const int   PIN_DUET_TX    = 17;
+static const int   PIN_DUET_RX    = 16;
+static const uint32_t SETTLE_MS     = 400;     // quiet time after the last track-field update
+static const uint32_t PHONE_LOST_MS = 15000;   // keep the last track up through short dropouts
+static const uint32_t KEEPALIVE_MS  = 4992;    // the HDCC's measured idle period
 
 HardwareSerial Duet(2);
 
@@ -59,103 +49,155 @@ void duet_put(const uint8_t *buf, size_t n) {
 
 static void dly(unsigned ms) { delay(ms); }
 
-void setup() {
-  Serial.begin(115200);
-  // SERIAL_8E1 -- EVEN parity, idle high, no inversion. The line is NOT 8N1: frames
-  // sent without the parity bit are structurally invalid and the iMID ignores them.
-  Duet.begin(DUET_BAUD, SERIAL_8E1, PIN_DUET_RX, PIN_DUET_TX);
-  Serial.println(F("DUET TX ready. Send: Title|Artist|Album"));
-}
-
-// Read the iMID's wire: count its ACKs, and ACK its own frames back.
-// The iMID's power-up poll (op 0xd4) must be answered or the link may not come up.
-static unsigned long acks = 0, rx_frames = 0;
+// ---- iMID receive side: count ACKs, ACK its frames (optional; the HDCC never answers) ----------
+static unsigned long acks = 0, rx_frames = 0, tx_tracks = 0;
 
 static void service_rx() {
   static uint8_t buf[128];
   static size_t n = 0;
   static bool in_frame = false, saw_dle = false;
-
   while (Duet.available()) {
     uint8_t b = Duet.read();
-
     if (!in_frame) {
-      if (b == 0x06) { acks++; continue; }            // plain ACK from the iMID
+      if (b == 0x06) { acks++; continue; }
       if (saw_dle && b == DUET_STX) { in_frame = true; n = 0; saw_dle = false; continue; }
       saw_dle = (b == DUET_DLE);
       continue;
     }
-
-    if (saw_dle) {                                     // previous byte was 0x10
+    if (saw_dle) {
       saw_dle = false;
-      if (b == DUET_DLE) { if (n < sizeof buf) buf[n++] = DUET_DLE; continue; }  // unstuff
-      if (b == DUET_ETX) {                             // frame done; next byte is its checksum
-        unsigned long t0 = micros();                   // ~0.5 ms behind; don't spin forever
+      if (b == DUET_DLE) { if (n < sizeof buf) buf[n++] = DUET_DLE; continue; }
+      if (b == DUET_ETX) {
+        unsigned long t0 = micros();
         while (!Duet.available() && micros() - t0 < 3000) { }
         if (!Duet.available()) { in_frame = false; n = 0; continue; }
         uint8_t ck = Duet.read();
         rx_frames++;
-        if (ck == duet_cksum(buf, n)) {
-          uint8_t ack = 0x06;                          // this is the handshake
-          duet_put(&ack, 1);
-        }
+        if (ck == duet_cksum(buf, n)) { uint8_t ack = 0x06; duet_put(&ack, 1); }
         in_frame = false; n = 0;
         continue;
       }
-      in_frame = false; n = 0;                         // malformed -- resync
+      in_frame = false; n = 0;
       continue;
     }
-
     if (b == DUET_DLE) { saw_dle = true; continue; }
     if (n < sizeof buf) buf[n++] = b; else { in_frame = false; n = 0; }
   }
 }
 
-#if SEND_HEARTBEAT
-// The HU's ~1 s status frame, replayed verbatim from great-duet-capture.csv with the
-// track index (byte 11) and elapsed seconds (byte 14) filled in. Bytes 35-37 are the
-// field list 41 40 42 -- the types this source offers.
-static void send_heartbeat(uint8_t track, uint8_t elapsed) {
-  static uint8_t p[42] = {
-    0x29,0x30,0x03,0x00,0x01,0x00,0x00,0x05,0xff,0xff,0xff,0x03,0xff,0xf0,0x00,
-    0x00,0x00,0x00,0x12,0x00,0x71,0x34,0xff,0xff,0x00,0x00,0x00,0x00,0x00,0x00,
-    0x00,0xff,0xff,0x08,0x00,0x41,0x40,0x42,0x00,0x00,0x00,0xf0 };
-  uint8_t f[DUET_FRAME_MAX];
-  p[11] = track; p[14] = elapsed;
-  duet_put(f, duet_wrap(p, sizeof p, f));
+// ---- what the iMID is showing -------------------------------------------------------------------
+static bool        showing = false;            // a track is on screen (status frames flowing)
+static uint32_t    handledGen = 0;
+static std::string sentTitle, sentAlbum, sentArtist;
+
+static void counter(unsigned& track, unsigned& total) {
+  if (ams.queueCount > 0 && ams.queueIndex >= 0) {
+    track = (unsigned)ams.queueIndex + 1;      // AMS index is zero-based
+    total = (unsigned)ams.queueCount;
+    if (track > 9999) track = 9999;            // 4 BCD digits on the wire
+    if (total > 9999) total = 9999;
+  } else {
+    track = 0; total = 0;                      // duet_tx shows "1 of 1"
+  }
 }
-#endif
+
+static unsigned percentNow() {
+  if (ams.duration <= 0) return 0;             // 0 = full bar = "unknown" (display policy)
+  float p = 100.0f * ams.elapsedNow() / ams.duration;
+  if (p < 1) p = 1;                            // a real position never sends 0
+  if (p > 99) p = 99;
+  return (unsigned)p;
+}
+
+static void sendTrack() {
+  unsigned track, total;
+  counter(track, total);
+  Serial.printf("[duet] track: %s | %s | %s  (%u of %u)\n", ams.title.c_str(),
+                ams.album.c_str(), ams.artist.c_str(), total ? track : 1, total ? total : 1);
+  duet_send_ipod_track(ams.title.c_str(), ams.album.c_str(), ams.artist.c_str(),
+                       track, total, dly);
+  sentTitle = ams.title; sentAlbum = ams.album; sentArtist = ams.artist;
+  showing = true;
+  tx_tracks++;
+}
+
+static void sendStatus() {
+  unsigned track, total;
+  counter(track, total);
+  if (!total) { track = 1; total = 1; }
+  duet_send_ipod_status((unsigned)ams.elapsedNow(), track, total, 1, percentNow(), 0);
+}
+
+static void printState() {
+  unsigned track, total;
+  counter(track, total);
+  Serial.printf("phone %s, app \"%s\", state %d, %s / %s / %s, %.0f of %.0f s, queue %d/%d, "
+                "showing %d, tracks sent %lu, iMID acks %lu, iMID frames %lu\n",
+                ams.connected ? "connected" : "absent", ams.app.c_str(), ams.playState,
+                ams.title.c_str(), ams.album.c_str(), ams.artist.c_str(), ams.elapsedNow(),
+                ams.duration, ams.queueIndex, ams.queueCount, showing, tx_tracks, acks, rx_frames);
+}
+
+static void serialCommands() {
+  if (!Serial.available()) return;
+  String line = Serial.readStringUntil('\n');
+  line.trim();
+  if (line == "p") printState();
+  else if (line == "f") { ams_forget_bonds(); Serial.println("bonds deleted"); }
+  else if (line.startsWith("t ")) {
+    String s = line.substring(2);
+    int a = s.indexOf('|'), b = a < 0 ? -1 : s.indexOf('|', a + 1);
+    String title  = a < 0 ? s : s.substring(0, a);
+    String album  = a < 0 ? "" : s.substring(a + 1, b < 0 ? s.length() : b);
+    String artist = b < 0 ? "" : s.substring(b + 1);
+    ams_inject(title.c_str(), album.c_str(), artist.c_str());
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(300);
+  // SERIAL_8E1 -- EVEN parity. 8N1 frames are silently ignored by the iMID.
+  Duet.begin(DUET_BAUD, SERIAL_8E1, PIN_DUET_RX, PIN_DUET_TX);
+  ams_begin(BLE_NAME);
+  Serial.printf("\niPhone -> iMID bridge. Pair \"%s\" in the iPhone's Bluetooth settings.\n", BLE_NAME);
+  Serial.println("Serial: p = state, f = forget bonds, t Title|Album|Artist = fake track");
+}
 
 void loop() {
+  ams_poll();
   service_rx();
+  serialCommands();
 
-#if SEND_HEARTBEAT
-  static unsigned long last_hb = 0;
-  static uint8_t elapsed = 0;
-  if (millis() - last_hb >= 1000) { last_hb = millis(); send_heartbeat(1, elapsed++); }
-#endif
+  const uint32_t now = millis();
+  const bool phonePresent = ams.connected || ams.injected || (ams.lastSeenMs &&
+                            now - ams.lastSeenMs < PHONE_LOST_MS);
 
-#if MODE_SERIAL
-  if (Serial.available()) {
-    String line = Serial.readStringUntil('\n');
-    line.trim();
-    if (line.length()) {
-      int a = line.indexOf('|'), b = line.indexOf('|', a + 1);
-      String title  = a < 0 ? line : line.substring(0, a);
-      String artist = a < 0 ? ""   : line.substring(a + 1, b < 0 ? line.length() : b);
-      String album  = b < 0 ? ""   : line.substring(b + 1);
-      duet_send_track(title.c_str(), artist.c_str(), album.c_str(), dly);
-      Serial.printf("sent: %s / %s / %s   (iMID acks: %lu, iMID frames: %lu)\n",
-                    title.c_str(), artist.c_str(), album.c_str(), acks, rx_frames);
-    }
+  // A track change, once the fields have settled.
+  if (phonePresent && ams.trackGen != handledGen && now - ams.lastTrackFieldMs >= SETTLE_MS) {
+    handledGen = ams.trackGen;
+    bool changed = ams.title != sentTitle || ams.album != sentAlbum || ams.artist != sentArtist;
+    if (!ams.title.empty() && (changed || !showing)) sendTrack();
   }
-#endif
 
-#if MODE_GANET
-  // Metadata source not implemented. Track text arrives as class-0x60 GA-Net messages
-  // (layout: honda-sasanqua-re docs/notes/SubCPU-DisplayTask-0x1d-which-wire.txt);
-  // field numbers and text encoding come from the first capture. Reassemble each
-  // message, check its checksum, then call duet_send_track() on change.
-  #error "MODE_GANET: no GA-Net reader yet -- see bridge/README.md"
-#endif
+  // Phone gone for good: drop back to the idle keep-alive (iMID shows its clock).
+  if (!phonePresent && showing) {
+    Serial.println("[duet] phone gone -> idle");
+    showing = false;
+    sentTitle.clear(); sentAlbum.clear(); sentArtist.clear();
+  }
+  // Reconnected with the same track still playing: show it again.
+  if (phonePresent && !showing && !ams.title.empty() && now - ams.lastTrackFieldMs >= SETTLE_MS)
+    sendTrack();
+
+  static uint32_t lastStatus = 0, lastKeep = 0;
+  if (showing) {
+    if (now - lastStatus >= 1000) { lastStatus = now; sendStatus(); }
+  } else if (now - lastKeep >= KEEPALIVE_MS) {
+    lastKeep = now;
+    duet_send_keepalive1();
+    delay(200);
+    duet_send_keepalive2();
+  }
+  delay(5);
 }

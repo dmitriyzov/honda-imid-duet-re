@@ -1,15 +1,15 @@
 // DUET transmit core for the 2012-14 Honda iMID. Portable C99, no dependencies.
 //
-// Reference implementation: reference/duet-nowplaying-protocol.md
-// Cross-checked byte-for-byte against captured head-unit frames by
-// tools/duet/duet_encode.py (16/16 vectors).
+// Reference implementation: reference/duet-nowplaying-protocol.md and tools/duet/duet_encode.py.
+// Every builder here is checked byte-for-byte against the Python encoder (which is itself
+// checked against captured head-unit frames) by tools/duet/check_duet_tx_h.py.
 //
 // You supply one function:
 //     void duet_put(const uint8_t *buf, size_t n);   // write to a 19200 8E1 UART
 //
 // Two families: the iPod/USB one (preferred -- iPod icon, UTF-16) and the disc one (CD icon,
-// Latin-1). See reference/duet-nowplaying-protocol.md.
-// and call duet_send_track() when the metadata changes.
+// Latin-1). See reference/duet-nowplaying-protocol.md. For the iPod family call
+// duet_send_ipod_track() on a track change and duet_send_ipod_status() about once a second.
 
 #ifndef DUET_TX_H
 #define DUET_TX_H
@@ -173,6 +173,77 @@ static void duet_send_ipod_status(unsigned elapsed_s, unsigned track, unsigned t
     p[31] = (uint8_t)(((percent / 10u) << 4) | (percent % 10u));
     p[30] = (uint8_t)(show_count ? (p[30] | 0x40) : (p[30] & (uint8_t)~0x40));
     if (boundary) { p[22] = 0x00; p[23] = 0x0f; }
+    duet_put(f, duet_wrap(p, sizeof p, f));
+}
+
+/* UTF-8 -> UTF-16 code units, at most `max` units, never splitting a surrogate pair.
+ * Malformed bytes become U+FFFD. Returns the number of units written. */
+static size_t duet_utf8_to_utf16(const char *s, uint16_t *out, size_t max) {
+    const uint8_t *p = (const uint8_t *)(s ? s : "");
+    size_t n = 0;
+    while (*p) {
+        uint32_t cp; int len;
+        if (p[0] < 0x80)                { cp = p[0];        len = 1; }
+        else if ((p[0] & 0xe0) == 0xc0) { cp = p[0] & 0x1f; len = 2; }
+        else if ((p[0] & 0xf0) == 0xe0) { cp = p[0] & 0x0f; len = 3; }
+        else if ((p[0] & 0xf8) == 0xf0) { cp = p[0] & 0x07; len = 4; }
+        else { cp = 0xfffd; len = 1; }
+        for (int i = 1; i < len; i++) {
+            if ((p[i] & 0xc0) != 0x80) { cp = 0xfffd; len = i; break; }
+            cp = (cp << 6) | (p[i] & 0x3f);
+        }
+        p += len;
+        if (cp >= 0x10000) {
+            if (n + 2 > max) break;
+            cp -= 0x10000;
+            out[n++] = (uint16_t)(0xd800 | (cp >> 10));
+            out[n++] = (uint16_t)(0xdc00 | (cp & 0x3ff));
+        } else {
+            if (n + 1 > max) break;
+            out[n++] = (uint16_t)cp;
+        }
+    }
+    return n;
+}
+
+/* One iPod text field from a UTF-8 string (cut to 32 UTF-16 units). */
+static void duet_send_ipod_text(uint8_t field, const char *utf8) {
+    uint16_t u[DUET_IPOD_MAX_CHARS];
+    size_t n = duet_utf8_to_utf16(utf8, u, DUET_IPOD_MAX_CHARS);
+    duet_send_ipod_field(field, n ? u : NULL, n);
+}
+
+/* The iPod track-change sequence, copied from the head unit and proven on the car
+ * (tools/duet/duet_send.py _send_track, family ipod). The iMID drops text that does not
+ * arrive inside this sequence. Takes ~1.0 s. Pass total = 0 to show "1 of 1". */
+static void duet_send_ipod_track(const char *title, const char *album, const char *artist,
+                                 unsigned track, unsigned total, void (*delay_ms)(unsigned)) {
+    if (!total) { track = 1; total = 1; }
+    duet_send_ipod_status(0, track, total, 1, 1, 1); delay_ms(40);
+    duet_send_ipod_status(0, track, total, 1, 1, 1); delay_ms(43);
+    duet_send_ipod_field(DUET_IPOD_TITLE,  NULL, 0); delay_ms(45);
+    duet_send_ipod_field(DUET_IPOD_ALBUM,  NULL, 0); delay_ms(45);
+    duet_send_ipod_field(DUET_IPOD_ARTIST, NULL, 0); delay_ms(45);
+    duet_send_ipod_status(0, track, total, 1, 1, 1); delay_ms(480);
+    duet_send_ipod_status(1, track, total, 1, 1, 0); delay_ms(29);
+    duet_send_ipod_text(DUET_IPOD_TITLE,  title);  delay_ms(45);
+    duet_send_ipod_text(DUET_IPOD_ALBUM,  album);  delay_ms(45);
+    duet_send_ipod_text(DUET_IPOD_ARTIST, artist); delay_ms(45);
+}
+
+/* The idle keep-alive pair (nothing playing): the iMID shows its clock screen. Send
+ * frame 1, wait 200 ms, frame 2, every ~5 s (the Metra HDCC's measured rhythm). NEVER
+ * while a source is "playing": the status frame and this beacon are mutually exclusive,
+ * and mixing them flips the display to the clock and back. */
+static void duet_send_keepalive1(void) {
+    static const uint8_t p[17] = { 0x10,0x30,0,0,0,0,0,0xff,0xff,0,0,0,0,0,0,0,0 };
+    uint8_t f[DUET_FRAME_MAX];
+    duet_put(f, duet_wrap(p, sizeof p, f));
+}
+static void duet_send_keepalive2(void) {
+    uint8_t p[114], f[DUET_FRAME_MAX + 2 * 114];
+    memset(p, 0, sizeof p);
+    p[0] = 0x71; p[1] = 0x60; p[3] = 0x0b; p[6] = 0xff; p[7] = 0xff; p[113] = 0xff;
     duet_put(f, duet_wrap(p, sizeof p, f));
 }
 

@@ -44,13 +44,18 @@ So the bridge reads GA-Net (and optionally B_CAN for the time) and writes DUET. 
 blocks on CarPlay: any source that already shows on the HU's iPod screen exercises the same
 path.
 
-- [`esp32-duet-tx/duet_tx.h`](esp32-duet-tx/duet_tx.h) — portable C99 frame builder.
-  Byte-for-byte identical to captured head-unit frames (checked by
-  [`../tools/duet/duet_encode.py`](../tools/duet/duet_encode.py), 54 checks). ⚠ **Not yet
-  updated for the iPod family or the `changing`/`boundary` status flags** — the Python encoder
-  is ahead of it.
-- [`esp32-duet-tx/esp32-duet-tx.ino`](esp32-duet-tx/esp32-duet-tx.ino) — flashable
-  ESP32 sketch, for the permanent in-car install.
+- [`esp32-duet-tx/esp32-duet-tx.ino`](esp32-duet-tx/esp32-duet-tx.ino) — **the bridge**
+  for the permanent in-car install: iPhone now-playing over Bluetooth LE ([`ams.h`](esp32-duet-tx/ams.h))
+  -> iPod-family DUET ([`duet_tx.h`](esp32-duet-tx/duet_tx.h)). Waits 400 ms for the phone's
+  fields to settle, sends the head unit's track-change sequence, then a status frame each
+  second (counter from the phone's queue position, progress bar from elapsed/duration), and
+  falls back to the idle keep-alive 15 s after the phone disappears. Serial `t Title|Album|Artist`
+  shows a fake track for bench tests. Logic run against the phone 2026-12-17; **not yet run
+  into the iMID** — first car test pending.
+- [`esp32-duet-tx/duet_tx.h`](esp32-duet-tx/duet_tx.h) — portable C99 frame builder, iPod and
+  disc families. Checked byte-for-byte against the Python encoder (itself checked against
+  captured head-unit frames) by [`../tools/duet/check_duet_tx_h.py`](../tools/duet/check_duet_tx_h.py):
+  30 frames incl. Cyrillic, emoji and the full track-change sequence.
 - [`../tools/duet/duet_send.py`](../tools/duet/duet_send.py) — **run this first.** It drives
   the line from a laptop through a plain USB-TTL serial adapter, so no microcontroller is
   needed. `--mode play` drives now-playing; `--mode hdcc` is a byte-exact HDCC replica used to
