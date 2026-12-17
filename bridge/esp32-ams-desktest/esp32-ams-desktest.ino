@@ -96,6 +96,7 @@ class ServerCB : public NimBLEServerCallbacks {
   void onDisconnect(NimBLEServer*, NimBLEConnInfo&, int reason) override {
     Serial.printf("[ble] disconnected, reason 0x%02x -- advertising again\n", reason);
     linkUp = false; connHandle = 0xFFFF;
+    NimBLEDevice::startAdvertising();                  // belt and braces next to advertiseOnDisconnect
   }
   void onAuthenticationComplete(NimBLEConnInfo& ci) override {
     if (ci.isEncrypted()) {
@@ -240,6 +241,15 @@ void loop() {
     amsReady = subscribeAms();
   }
   if (!linkUp && amsReady) { amsReady = false; client = nullptr; chAttr = nullptr; }
+
+  // Heartbeat every 30 s while nobody is connected, so a log shows whether we are advertising.
+  static uint32_t lastBeat = 0;
+  if (connHandle == 0xFFFF && millis() - lastBeat > 30000) {
+    lastBeat = millis();
+    bool adv = NimBLEDevice::getAdvertising()->isAdvertising();
+    Serial.printf("[ble] waiting for the phone, advertising=%d\n", adv);
+    if (!adv) NimBLEDevice::startAdvertising();
+  }
 
   Update* u;
   while (xQueueReceive(updates, &u, 0) == pdTRUE) { handle(u); delete u; }
