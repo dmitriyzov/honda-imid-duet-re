@@ -20,13 +20,18 @@ WHERE WE ARE
   * tools/iebus/iebus_decode.py now decodes this bus (--stats, --text, --messages,
     --crib); iebus_synth.py --selftest checks it against values copied from the capture.
 
+  * DISPLAY-AUDIO HU CAPTURED (MEASURED, 17 s, iPod, CarPlay off): same unit address,
+    same broadcast, all devices registered and acknowledged -- but NO class-0x60 text.
+    The old iMID side declares logical device 0x32 (0x119 -> 0x19, 0x18E -> 0x23/0x0F);
+    the HU's firmware sends text only to devices declaring a display ID 0x01..0x61. A
+    device may announce itself late (0x18E did, ~4.7 s after the broadcast) and is still
+    registered. Details: reference/ga-net.md "Measured on the car".
+
 WHAT IS LEFT (OPEN)
-  1. CAPTURE THE DISPLAY-AUDIO (CarPlay) HU with the repaired harness, iPod/USB source.
-     Expected (INFERRED from its firmware): the HU is master 0x100 and SENDS class-0x60
-     text to the iMID's address; page 0x22 = iPod. The capture gives its direction, the
-     iMID's address/logical device, and whether the old iMID registers with it at all.
-     The three earlier new-HU / stock-radio captures were taken with a half-seated BUS-
-     pin and are void.
+  1. Confirm with a longer new-HU capture (60 s, two track changes) that no text appears.
+     Then: what a display device must say and answer. Candidate: announce
+     {01 01 <display ID> ck} to 0x100 and see whether the HU starts sending class-0x60
+     page-0x22 text. That needs a GA-Net TRANSMITTER (the LM339 rig only listens).
   2. Identify 0x119 (registers at boot, then quiet) -- low priority.
   3. Bridge design: read GA-Net, write DUET (reference/duet-nowplaying-protocol.md,
      "iPod source"). Both text encodings are UTF-16BE, so the bridge copies strings.

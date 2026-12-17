@@ -97,9 +97,28 @@ sum(data[0..L-2]) + swap(master) + swap(slave)`, with `swap(a) = (a >> 4) + (a <
 12-bit address, all mod 256. It reproduces every message in the capture;
 `iebus_synth.py --selftest` checks it against captured values.
 
-**What the capture does not cover.** This was the *stock* radio, where text flows from the iMID
-side into the radio (which then draws it on the iMID over DUET). With the display-audio head unit
-the text should flow the other way, head unit → iMID; that needs its own capture.
+**The display-audio (CarPlay) head unit on the same bus (MEASURED, 2026-12-17, 17 s, iPod
+source, CarPlay switched off; 154 frames, all parity- and checksum-clean):**
+
+- It is also unit `0x100`, sends the same `00 30` broadcast, and acknowledges everyone. (An
+  earlier capture where it NAKed `0x132` was taken on a flat battery with the unit rebooting.)
+- The old iMID side announces itself exactly as it does to the stock radio: `0x132` → `01 01 32`
+  (one logical device, `0x32`), `0x119` → `01 01 19`. `0x18E` joins later with `01 02 23 0f`
+  (logical devices `0x23`, `0x0F`) — unsolicited, ~4.7 s after the broadcast — and the head unit
+  still registers it and re-sends its setup messages to everyone. So a device can join late.
+- The head unit then sends each device its page list (class `02`:
+  `0d 00 01 02 04 0d 0f 12 22 23 24 45 34 07` — exactly the list in its firmware), group lists
+  (classes `03`, `06`), class `04`, and class `40` with page `0x22` (iPod).
+- **It sends no class-`0x60` text at all.** Its firmware sends now-playing text only to devices
+  that announce a *display* logical ID (`0x01`, `0x11` … `0x61`; honda-sasanqua-re
+  `docs/notes/SubCPU-DisplayTask-0x1d-which-wire.txt`, "WHO GETS TEXT"), and none of the old
+  system's devices does. On the stock radio it is the other way round: the radio owns the
+  display and `0x132` feeds it text.
+- `0x119` sends a class-`0x60` message carrying an 8-character ASCII ID; with Honda's "power
+  for XM receiver and HandsFreeLink" pin text, `0x119` is very likely the XM tuner (INFERRED).
+
+Consequence: to get text out of this head unit, something on GA-Net has to announce a display
+logical ID. The old iMID won't; the bridge has to, which means transmitting on the bus.
 
 PITFALL: three captures before this one showed only identical 340–620 µs pulses and no frames.
 The cause was **one half-seated pin (BUS−) in the owner's adapter harness**, which smeared every
