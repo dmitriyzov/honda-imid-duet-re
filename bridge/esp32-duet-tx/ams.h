@@ -97,6 +97,37 @@ static bool subscribe() {
   return true;
 }
 
+// Probe: does the iPhone offer the Bluetooth "Current Time Service" (0x1805) on this link?
+// Reads Current Time (0x2A2B: year u16 LE, month, day, h, m, s, weekday, 1/256 s, reason)
+// and Local Time Information (0x2A0F: time zone in 15-min steps, DST offset) and prints them.
+static void probeCurrentTime() {
+  NimBLEClient* c = NimBLEDevice::getServer()->getClient(conn);
+  if (!c) return;
+  NimBLERemoteService* s = c->getService(NimBLEUUID((uint16_t)0x1805));
+  if (!s) { Serial.println("[cts] the phone does NOT offer Current Time Service"); return; }
+  NimBLERemoteCharacteristic* ct = s->getCharacteristic(NimBLEUUID((uint16_t)0x2A2B));
+  if (!ct) { Serial.println("[cts] service present, Current Time characteristic missing"); return; }
+  NimBLEAttValue v = ct->readValue();
+  const uint8_t* d = v.data();
+  if (v.length() >= 7) {
+    Serial.printf("[cts] phone time %04u-%02u-%02u %02u:%02u:%02u (weekday %u, %u bytes:",
+                  d[0] | (d[1] << 8), d[2], d[3], d[4], d[5], d[6],
+                  v.length() > 7 ? d[7] : 0, (unsigned)v.length());
+    for (size_t i = 0; i < v.length(); i++) Serial.printf(" %02x", d[i]);
+    Serial.println(")");
+  } else {
+    Serial.printf("[cts] Current Time read returned %u bytes\n", (unsigned)v.length());
+  }
+  NimBLERemoteCharacteristic* lt = s->getCharacteristic(NimBLEUUID((uint16_t)0x2A0F));
+  if (lt) {
+    NimBLEAttValue w = lt->readValue();
+    if (w.length() >= 2)
+      Serial.printf("[cts] time zone %+d min, DST +%u min\n", (int8_t)w.data()[0] * 15,
+                    w.data()[1] == 255 ? 0 : w.data()[1] * 15);
+  }
+  Serial.printf("[cts] notify supported: %d\n", ct->canNotify());
+}
+
 static std::string readFull(uint8_t ent, uint8_t attr, const std::string& fallback) {
   if (!chAttr) return fallback;
   const uint8_t req[] = { ent, attr };
@@ -172,6 +203,7 @@ static void ams_poll() {
     lastTry = millis();
     subscribed = subscribe();
     if (ams_verbose) Serial.printf("[ams] %s\n", subscribed ? "subscribed" : "not ready, retrying");
+    if (subscribed) probeCurrentTime();
   }
   if (!linkUp && subscribed) { subscribed = false; chAttr = nullptr; }
   ams.connected = linkUp && subscribed;
