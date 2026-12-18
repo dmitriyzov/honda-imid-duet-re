@@ -137,3 +137,43 @@ part-number compat not bricking, facelift fw driving the old board's video path.
 GRAIN OF SALT: the dudu post is an aftermarket-vendor feature request, LLM-polished; "Honda Connect/
 Android" is EU-market framing (the US CR-V HU is WinCE). Treat specific frame/flag claims as leads,
 not facts. Bankable: (a) HDS obtainable $10/24h; (b) the presence-handshake behavior (testable).
+
+---- UPDATE-FILE SEARCH, ROUND 2 (2026-12-18) ----
+Owner asked to find any iMID update FILE to start from (theirs, or the non-DUET unit). Findings:
+
+TWO SEPARATE DEALER UPDATE PATHS (don't conflate; the old repo note blurred them):
+  * HFL (HandsFreeLink phone module) = Bluetooth reflash from a PC running HDS + a BT dongle.
+    Confirmed by Acura/Honda SB 12-032 "Updating Programmable HFL (HFT) Control Units" (laptop +
+    HDS + CDWF8T016 BT radio; JCI Tech Support 888-528-7876; iN Support 800-245-4343). Gives NO
+    loose file at the dealer; the FILE is the JCI package HDS caches to
+    C:\JohnsonControlsIncBRT\UpdatePackages.
+  * i-MID DISPLAY module = a PHYSICAL dealer "USB Update Device" (a USB stick preloaded with the
+    firmware). Honda SB (Civic 13-017, 2013) names T/N **07AAZ-TR0A300** for the 2012 Civic i-MID,
+    "MajorV105" version string, warns "do not use in any other vehicle." These 07AAZ-**** sticks are
+    LISTED FOR SALE at parts retailers (hondapartsnow / hondacarpartsdirect / etc.): 07AAZ-FC1A100,
+    07AAZ-TX9A100, 07AAZ-TGA100, 07AAZ-TK8A160, 07AAZ-TR0A300 seen. => a CR-V i-MID update stick is
+    plausibly BUYABLE and IS a firmware file on removable media. OPEN: the exact CR-V (RM-chassis,
+    T0A-era) 07AAZ part number is NOT yet identified -- find the CR-V i-MID TSB or decode the stick's
+    label. NHTSA is the free TSB source (static.nhtsa.gov/odi/tsbs/...).
+  CAUTION: whether the i-MID USB-stick firmware == the JCI/QNX ETFS package the forum described is
+  UNCONFIRMED (two different modules/paths). Could be the same JCI image or a simpler asset bundle.
+
+CONSUMER JCI PC TOOL STILL LISTED: "HFL (HFT) Control Unit Update" by Johnson Controls appears on
+software.informer (v2.0) + shouldiremoveit (~531.64 MB, ~8 files). software.informer 403s automated
+fetch -> owner should open it in a real browser to see if the installer download is live. This is the
+tool the driveaccord poster said caches iMID firmware packages. Even if the installer survives, it
+likely needs JCI's update SERVER (probably dead in 2026) to actually pull packages -- so a surviving
+local UpdatePackages cache from a forum member is still the better bet.
+
+ETFS BLOCKER CONFIRMED (QNX community): dumping an ETFS partition needs it MOUNTED (fs-etfs-ram +
+etfsctl -R/-W in a QNX VM); a raw NAND read is NOT a directly-loadable ETFS image because every
+block carries a NON-OPTIONAL spare area. Matches the poster's stuck point. So even a raw chip dump
+needs ETFS-aware handling, not just binwalk.
+
+RANKED PLAN TO GET A FIRST iMID FIRMWARE FILE (easiest -> hardest):
+  1. Identify + buy the CR-V i-MID "USB Update Device" (07AAZ-****); image the stick. No teardown.
+  2. Find a forum member's cached C:\JohnsonControlsIncBRT\UpdatePackages (driveaccord). Actual bytes.
+  3. Get HDS ($10/24h) + consumer JCI tool; hope a server still serves a package for this part no.
+  4. Hardware dump: open a SPARE old iMID, ID the NAND + confirm SH7761, read chip, handle ETFS spare.
+  ALL work on a SPARE old iMID, never the car's unit. Part-number compat: confirm the CR-V iMID part
+  (78260-T0A-***) is in a package's scope before paying for anything.
