@@ -7,8 +7,9 @@
 //
 // Behaviour:
 //   * Track change: waits SETTLE_MS after the last title/album/artist update (the phone sends
-//     the title before the album), then sends the head unit's full iPod track-change sequence
-//     (~1 s). The iMID ignores text that does not arrive inside that sequence.
+//     a song's fields within ~30 ms, album last), then sends the head unit's full iPod
+//     track-change sequence (~1 s), one frame per loop() pass. A newer skip abandons it and
+//     starts over at once. The iMID ignores text that does not arrive inside that sequence.
 //   * While a track is showing: one status frame per second (elapsed, counter, progress bar).
 //     Paused = the bar stops. Counter = the phone's queue position when the app gives one,
 //     else "1 of 1"; no duration = full bar ("unknown"), per the owner's display policy.
@@ -36,7 +37,7 @@
 static const char* BLE_NAME       = "CRV-iMID";
 static const int   PIN_DUET_TX    = 17;
 static const int   PIN_DUET_RX    = 16;
-static const uint32_t SETTLE_MS     = 400;     // quiet time after the last track-field update
+static const uint32_t SETTLE_MS     = 80;      // quiet time after the last field; measured gap <= 29 ms
 static const uint32_t PHONE_LOST_MS = 15000;   // keep the last track up through short dropouts
 static const uint32_t KEEPALIVE_MS  = 4992;    // the HDCC's measured idle period
 
@@ -47,7 +48,6 @@ void duet_put(const uint8_t *buf, size_t n) {
   Duet.flush();
 }
 
-static void dly(unsigned ms) { delay(ms); }
 
 // ---- iMID receive side: count ACKs, ACK its frames (optional; the HDCC never answers) ----------
 static unsigned long acks = 0, rx_frames = 0, tx_tracks = 0;
@@ -109,16 +109,34 @@ static unsigned percentNow() {
   return (unsigned)p;
 }
 
+// The track-change sequence runs one frame per loop() pass (duet_ipod_track_step), so BLE
+// updates keep flowing and a newer skip restarts it at once instead of waiting ~1 s.
+static int         seqStep = -1;               // -1 = no sequence in flight
+static uint32_t    seqDue = 0;
+static std::string seqTitle, seqAlbum, seqArtist;
+static unsigned    seqTrack = 0, seqTotal = 0;
+
 static void sendTrack() {
-  unsigned track, total;
-  counter(track, total);
+  counter(seqTrack, seqTotal);
+  if (seqStep >= 0) Serial.printf("%8lu [duet] abandoning \"%s\" at step %d\n", millis(),
+                                  seqTitle.c_str(), seqStep);
   Serial.printf("%8lu [duet] track: %s | %s | %s  (%u of %u)\n", millis(), ams.title.c_str(),
-                ams.album.c_str(), ams.artist.c_str(), total ? track : 1, total ? total : 1);
-  duet_send_ipod_track(ams.title.c_str(), ams.album.c_str(), ams.artist.c_str(),
-                       track, total, dly);
+                ams.album.c_str(), ams.artist.c_str(), seqTotal ? seqTrack : 1,
+                seqTotal ? seqTotal : 1);
+  seqTitle = ams.title; seqAlbum = ams.album; seqArtist = ams.artist;
+  seqStep = 0; seqDue = millis();
   sentTitle = ams.title; sentAlbum = ams.album; sentArtist = ams.artist;
   showing = true;
   tx_tracks++;
+}
+
+static void runSequence() {
+  if (seqStep < 0 || (int32_t)(millis() - seqDue) < 0) return;
+  unsigned pause = duet_ipod_track_step(seqStep, seqTitle.c_str(), seqAlbum.c_str(),
+                                        seqArtist.c_str(), seqTrack, seqTotal);
+  seqDue = millis() + pause;
+  if (seqStep == 7) Serial.printf("%8lu [duet] title on the wire\n", millis());
+  if (++seqStep >= DUET_IPOD_TRACK_STEPS) seqStep = -1;
 }
 
 static void sendStatus() {
@@ -190,8 +208,12 @@ void loop() {
   if (phonePresent && !showing && !ams.title.empty() && now - ams.lastTrackFieldMs >= SETTLE_MS)
     sendTrack();
 
+  runSequence();
+
   static uint32_t lastStatus = 0, lastKeep = 0;
-  if (showing) {
+  if (seqStep >= 0) {
+    lastStatus = now;              // no periodic status mid-sequence (it would carry stale data)
+  } else if (showing) {
     if (now - lastStatus >= 1000) { lastStatus = now; sendStatus(); }
   } else if (now - lastKeep >= KEEPALIVE_MS) {
     lastKeep = now;

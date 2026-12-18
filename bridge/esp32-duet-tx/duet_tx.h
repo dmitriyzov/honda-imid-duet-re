@@ -215,20 +215,35 @@ static void duet_send_ipod_text(uint8_t field, const char *utf8) {
 
 /* The iPod track-change sequence, copied from the head unit and proven on the car
  * (tools/duet/duet_send.py _send_track, family ipod). The iMID drops text that does not
- * arrive inside this sequence. Takes ~1.0 s. Pass total = 0 to show "1 of 1". */
+ * arrive inside this sequence. Takes ~1.0 s. Pass total = 0 to show "1 of 1".
+ *
+ * duet_ipod_track_step() sends ONE frame of it and returns the pause the head unit leaves
+ * after that frame, so a caller can run the sequence without blocking and abandon it when a
+ * newer track arrives. Steps 0..DUET_IPOD_TRACK_STEPS-1. */
+#define DUET_IPOD_TRACK_STEPS 10
+
+static unsigned duet_ipod_track_step(int step, const char *title, const char *album,
+                                     const char *artist, unsigned track, unsigned total) {
+    if (!total) { track = 1; total = 1; }
+    switch (step) {
+    case 0: duet_send_ipod_status(0, track, total, 1, 1, 1); return 40;
+    case 1: duet_send_ipod_status(0, track, total, 1, 1, 1); return 43;
+    case 2: duet_send_ipod_field(DUET_IPOD_TITLE,  NULL, 0); return 45;
+    case 3: duet_send_ipod_field(DUET_IPOD_ALBUM,  NULL, 0); return 45;
+    case 4: duet_send_ipod_field(DUET_IPOD_ARTIST, NULL, 0); return 45;
+    case 5: duet_send_ipod_status(0, track, total, 1, 1, 1); return 480;  /* the HU's pause */
+    case 6: duet_send_ipod_status(1, track, total, 1, 1, 0); return 29;
+    case 7: duet_send_ipod_text(DUET_IPOD_TITLE,  title);  return 45;
+    case 8: duet_send_ipod_text(DUET_IPOD_ALBUM,  album);  return 45;
+    case 9: duet_send_ipod_text(DUET_IPOD_ARTIST, artist); return 45;
+    }
+    return 0;
+}
+
 static void duet_send_ipod_track(const char *title, const char *album, const char *artist,
                                  unsigned track, unsigned total, void (*delay_ms)(unsigned)) {
-    if (!total) { track = 1; total = 1; }
-    duet_send_ipod_status(0, track, total, 1, 1, 1); delay_ms(40);
-    duet_send_ipod_status(0, track, total, 1, 1, 1); delay_ms(43);
-    duet_send_ipod_field(DUET_IPOD_TITLE,  NULL, 0); delay_ms(45);
-    duet_send_ipod_field(DUET_IPOD_ALBUM,  NULL, 0); delay_ms(45);
-    duet_send_ipod_field(DUET_IPOD_ARTIST, NULL, 0); delay_ms(45);
-    duet_send_ipod_status(0, track, total, 1, 1, 1); delay_ms(480);
-    duet_send_ipod_status(1, track, total, 1, 1, 0); delay_ms(29);
-    duet_send_ipod_text(DUET_IPOD_TITLE,  title);  delay_ms(45);
-    duet_send_ipod_text(DUET_IPOD_ALBUM,  album);  delay_ms(45);
-    duet_send_ipod_text(DUET_IPOD_ARTIST, artist); delay_ms(45);
+    for (int s = 0; s < DUET_IPOD_TRACK_STEPS; s++)
+        delay_ms(duet_ipod_track_step(s, title, album, artist, track, total));
 }
 
 /* The idle keep-alive pair (nothing playing): the iMID shows its clock screen. Send
