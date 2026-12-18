@@ -83,6 +83,35 @@ AMS reported every CarPlay track change (Apple Music, queue 145 -> 148 of 2252),
 included ("Лето", "Ты не верь слезам"), and the link stayed up the whole time. So the
 iPhone's now-playing reaches the bridge without any head-unit patch.
 
+### Artwork: AMS has none; an online lookup is the known workaround (not built)
+
+AMS defines no artwork attribute (track attributes are artist, album, title, duration only).
+The Apple Watch shows cover art, but it talks to the iPhone over Apple's private, encrypted
+companion link, not AMS, so it is not a route an accessory can copy, and sniffing it shows
+only encrypted payloads.
+
+The known way to get art on an ESP32 AMS client is to fetch it from the internet using the
+AMS text, as Moddable's 2018 demo does
+([moddable.com/blog/ams-client](https://moddable.com/blog/ams-client), section "Very
+cool... but what about the album art?"):
+
+1. Search the iTunes Search API (no key) by album:
+   `https://itunes.apple.com/search?media=music&entity=album&attribute=albumTerm&term=<album>&limit=4`
+2. Take `artworkUrl100` from the matching result; editing the `100x100` in the URL asks for
+   a larger size.
+3. Download the JPEG over HTTPS.
+
+MEASURED 2026-12-18: the endpoint still answers. A search for "Computer World" returned
+Kraftwerk's album with an `artworkUrl100` link, and also a same-named single by another
+artist, so a real client must match the artist too, not the album alone.
+
+Costs in the car: the ESP32 needs internet (join the iPhone's Personal Hotspot over Wi-Fi
+alongside the BLE link; Moddable reports only ~80 KB RAM left for their app on an
+ESP-WROOM-32), it covers catalog music only (not YouTube or podcasts), and it uses a little
+mobile data per track. **Not built:** the bridge has no known way to put an image on the old
+iMID (see "Album artwork" in [../README.md](../README.md)), so a fetched cover would have
+nowhere to go. Revisit only if an image path to the iMID turns up.
+
 ## Fast-skip car test (pending): how short can the track-change sequence be?
 
 The owner skips through songs to read titles, about one skip every 0.5 s. The proven
