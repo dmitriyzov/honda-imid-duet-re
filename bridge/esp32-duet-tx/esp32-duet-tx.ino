@@ -112,7 +112,7 @@ static unsigned percentNow() {
 static void sendTrack() {
   unsigned track, total;
   counter(track, total);
-  Serial.printf("[duet] track: %s | %s | %s  (%u of %u)\n", ams.title.c_str(),
+  Serial.printf("%8lu [duet] track: %s | %s | %s  (%u of %u)\n", millis(), ams.title.c_str(),
                 ams.album.c_str(), ams.artist.c_str(), total ? track : 1, total ? total : 1);
   duet_send_ipod_track(ams.title.c_str(), ams.album.c_str(), ams.artist.c_str(),
                        track, total, dly);

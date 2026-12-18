@@ -9,7 +9,7 @@ Reads only lines appended after it starts. Ctrl-C to quit.
 """
 import argparse, sys, time, re, datetime
 
-UPD = re.compile(r'^\[upd\] entity (\d) attr (\d)(?: \(was truncated\))?: "(.*)"$')
+UPD = re.compile(r'^\s*(?:\d+ )?\[upd\] entity (\d) attr (\d)(?: \(was truncated\))?: "(.*)"$')
 NAMES = {(0, 0): "app", (0, 1): "state", (1, 0): "queue #", (1, 1): "queue of",
          (2, 0): "artist", (2, 1): "album", (2, 2): "TITLE", (2, 3): "duration"}
 STATES = {"0": "paused", "1": "playing", "2": "rewinding", "3": "fast-forward"}

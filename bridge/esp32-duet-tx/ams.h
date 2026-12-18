@@ -51,7 +51,7 @@ enum : uint8_t { PL_NAME = 0, PL_PLAYBACK_INFO = 1 };
 enum : uint8_t { Q_INDEX = 0, Q_COUNT = 1 };
 enum : uint8_t { TR_ARTIST = 0, TR_ALBUM = 1, TR_TITLE = 2, TR_DURATION = 3 };
 
-struct Update { uint8_t ent, attr, flags; std::string value; };
+struct Update { uint8_t ent, attr, flags; std::string value; uint32_t rxMs; };
 static QueueHandle_t queue;
 static volatile bool     linkUp = false;
 static volatile uint16_t conn = 0xFFFF;
@@ -76,7 +76,7 @@ class ServerCB : public NimBLEServerCallbacks {
 
 static void onUpdate(NimBLERemoteCharacteristic*, uint8_t* d, size_t n, bool) {
   if (n < 3) return;
-  Update* u = new Update{ d[0], d[1], d[2], std::string((const char*)d + 3, n - 3) };
+  Update* u = new Update{ d[0], d[1], d[2], std::string((const char*)d + 3, n - 3), millis() };
   if (xQueueSend(queue, &u, 0) != pdTRUE) delete u;
 }
 
@@ -108,7 +108,10 @@ static std::string readFull(uint8_t ent, uint8_t attr, const std::string& fallba
 static void apply(Update* u) {
   std::string v = u->value;
   if (u->flags & 0x01) v = readFull(u->ent, u->attr, v);   // Truncated flag
-  if (ams_verbose) Serial.printf("[upd] entity %u attr %u: \"%s\"\n", u->ent, u->attr, v.c_str());
+  // t = ms since boot when the notification ARRIVED (stamped in the BLE callback), so the gaps
+  // between fields are the phone's own spacing, not loop() latency.
+  if (ams_verbose) Serial.printf("%8lu [upd] entity %u attr %u: \"%s\"\n", (unsigned long)u->rxMs,
+                                 u->ent, u->attr, v.c_str());
   auto track = [&](std::string& f) {
     if (f != v) { f = v; ams.trackGen++; }
     ams.lastTrackFieldMs = millis();
