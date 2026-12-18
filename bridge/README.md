@@ -83,6 +83,25 @@ AMS reported every CarPlay track change (Apple Music, queue 145 -> 148 of 2252),
 included ("Лето", "Ты не верь слезам"), and the link stayed up the whole time. So the
 iPhone's now-playing reaches the bridge without any head-unit patch.
 
+## Fast-skip car test (pending): how short can the track-change sequence be?
+
+The owner skips through songs to read titles, about one skip every 0.5 s. The proven
+sequence (copied from the head unit) blanks the three lines first and sends the title only
+~1 s later, so at that pace every sequence is interrupted before its title and the iMID shows
+blank lines until skipping stops (measured from the bridge log 2026-12-17). Which steps the
+iMID really needs is OPEN; `tools/duet/duet_send.py --seq` tries shorter ones:
+
+| `--seq` | what it sends | expected |
+|---|---|---|
+| `full` | the head unit's sequence (~1 s) | works (proven 2026-11-22) |
+| `nopause` | same minus the 480 ms pause (~0.5 s) | ? |
+| `short` | 1 status, blank, 1 status, text (~0.3 s on the wire) | ? |
+| `minimal` | 1 status, text, no blanking (~0.15 s) | ? |
+| `textonly` | text alone | control: should show nothing |
+
+Run each with `--skip-test 8` (eight numbered fake songs, 0.5 s apart) and note which numbers
+appear. The fastest variant that shows every number goes into `duet_tx.h`.
+
 ## Wiring
 
 The signal names are the **head unit's** point of view, so they do **not** cross. Wiring by

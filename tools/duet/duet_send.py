@@ -267,7 +267,50 @@ def send_track(link, mode, state, title, artist, album):
         state['changing'] = False
 
 
+# Shorter iPod track-change sequences, for the fast-skip car test (--seq). Only "full" is
+# proven on the car; the others are guesses at what the iMID really needs, ordered from the
+# safest to the most aggressive. Each is a list of (frame-kind, pause-after-seconds):
+#   'st0b' status elapsed 0 + boundary   'st1' status elapsed 1   'clr' blank all three
+#   'text' title, album, artist
+SEQS = {
+    "full":     [('st0b', .040), ('st0b', .043), ('clr', .045), ('st0b', .480), ('st1', .029),
+                 ('text', .045)],                                  # the head unit's, proven
+    "nopause":  [('st0b', .040), ('st0b', .043), ('clr', .045), ('st0b', .030), ('st1', .029),
+                 ('text', .045)],                                  # full minus the 480 ms pause
+    "short":    [('st0b', .005), ('clr', .005), ('st1', .005), ('text', .005)],
+    "minimal":  [('st0b', .005), ('text', .005)],                  # no blanking, one status
+    "textonly": [('text', .005)],                                  # control: expected to FAIL
+}
+
+
+def _send_ipod_seq(link, state, title, artist, album):
+    total = state.get('total') or 0
+    k = (dict(track=state['track'], total=total, show_count=True) if total
+         else dict(track=1, total=1, show_count=True))
+    k['percent'] = 1
+    for kind, pause in SEQS[state.get('seq', 'full')]:
+        if kind == 'st0b':
+            link.send(E.ipod_status(0, boundary=True, **k))
+        elif kind == 'st1':
+            link.send(E.ipod_status(1, **k))
+        elif kind == 'clr':
+            for fld in (E.IPOD_TITLE, E.IPOD_ALBUM, E.IPOD_ARTIST):
+                link.send(E.ipod_nowplaying(fld)); time.sleep(pause)
+            continue
+        elif kind == 'text':
+            link.send(E.ipod_nowplaying(E.IPOD_TITLE,  title));  time.sleep(pause)
+            link.send(E.ipod_nowplaying(E.IPOD_ALBUM,  album));  time.sleep(pause)
+            link.send(E.ipod_nowplaying(E.IPOD_ARTIST, artist))
+        time.sleep(pause)
+
+
 def _send_track(link, mode, state, title, artist, album):
+    if state.get('family') == 'ipod' and state.get('seq', 'full') != 'full':
+        state['track'] = state.get('track', 0) % 99 + 1
+        _send_ipod_seq(link, state, title, artist, album)
+        state['elapsed'] = 0
+        state['playing'] = True
+        return
     if state.get('family') == 'ipod':
         # The clears blank the display, so send them ONCE per real track change -- never on a
         # timer. Re-running this sequence periodically is what makes the text flicker.
@@ -342,6 +385,16 @@ def main():
                          "frame's layout, ~18 s each, announcing which is live as the track "
                          "title. Press SELECT on the iMID during each one and report what the "
                          "list screen shows. UNPROVEN -- nothing we ever captured populates it")
+    ap.add_argument("--seq", default="full", choices=list(SEQS),
+                    help="iPod track-change sequence (fast-skip test). full = the head unit's, "
+                         "proven (~1 s). nopause / short / minimal = shorter guesses, untested. "
+                         "textonly = control, expected to show nothing")
+    ap.add_argument("--skip-test", type=int, default=0, metavar="N",
+                    help="instead of the prompt, send N numbered fake songs back to back "
+                         "(\"Skip 01 short\", ...), one every --skip-gap seconds, then keep the "
+                         "last one up. Watch whether EACH number appears on the iMID")
+    ap.add_argument("--skip-gap", type=float, default=0.5, metavar="SEC",
+                    help="seconds between fake songs in --skip-test (default 0.5, a fast thumb)")
     ap.add_argument("--list", action="store_true", help="list serial ports and exit")
     ap.add_argument("--dry-run", action="store_true", help="print frames instead of sending")
     a = ap.parse_args()
@@ -417,7 +470,9 @@ def main():
 
     link = Link(ser, do_ack=not a.no_ack)
     state = {'track': 0, 'elapsed': 0, 'playing': False, 'family': a.family,
-             'total': a.total, 'duration': a.duration, 'clock': fixed_clock}
+             'total': a.total, 'duration': a.duration, 'clock': fixed_clock, 'seq': a.seq}
+    if a.seq != "full" and a.family != "ipod":
+        sys.exit("--seq applies to --family ipod only")
     threading.Thread(target=link.ack_loop, daemon=True).start()
     threading.Thread(target=periodic, args=(link, a.mode, a.time, state), daemon=True).start()
 
@@ -459,6 +514,27 @@ def main():
             print("\ndone. Which variants put anything on the list screen?")
         except KeyboardInterrupt:
             print("\nstopped early")
+        link.stop.set()
+        return
+
+    if a.skip_test:
+        print("\nFAST-SKIP TEST: sequence '%s', %d fake songs, one every %.2f s.\n"
+              "Watch the iMID's top line. Write down which numbers you SAW (e.g. 'all', "
+              "'only 06', 'none, blank lines').\n" % (a.seq, a.skip_test, a.skip_gap))
+        try:
+            time.sleep(1.0)
+            for i in range(1, a.skip_test + 1):
+                t0 = time.monotonic()
+                title = "Skip %02d %s" % (i, a.seq)
+                send_track(link, a.mode, state, title, "Bridge test", "Album %02d" % i)
+                took = time.monotonic() - t0
+                print("  %s   sequence took %.2f s" % (title, took))
+                time.sleep(max(0.0, a.skip_gap - took))
+            print("\nlast song stays up. Ctrl-C when you have noted what you saw.")
+            while True:
+                time.sleep(1.0)
+        except KeyboardInterrupt:
+            pass
         link.stop.set()
         return
 
