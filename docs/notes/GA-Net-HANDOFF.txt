@@ -27,16 +27,16 @@ WHERE WE ARE
     device may announce itself late (0x18E did, ~4.7 s after the broadcast) and is still
     registered. Details: reference/ga-net.md "Measured on the car".
 
-WHAT IS LEFT (OPEN)
-  1. Confirm with a longer new-HU capture (60 s, two track changes) that no text appears.
-     Then: what a display device must say and answer. Candidate: announce
-     {01 01 <display ID> ck} to 0x100 and see whether the HU starts sending class-0x60
-     page-0x22 text. That needs a GA-Net TRANSMITTER (the LM339 rig only listens).
+STATUS: PARKED (2026-12-17). The bridge reads now-playing from the iPhone over Bluetooth
+(Apple Media Service), measured working with CarPlay; see bridge/README.md. GA-Net is no
+longer on the bridge's path. A mid-play new-HU recording (track changes, then CD) was also
+empty of text, consistent with the display-ID rule.
+
+WHAT IS LEFT (OPEN, only if GA-Net is ever needed again)
+  1. What a display device must say and answer. Candidate: announce {01 01 <display ID> ck}
+     to 0x100 and see whether the HU starts sending class-0x60 page-0x22 text. That needs a
+     GA-Net TRANSMITTER (the LM339 rig only listens).
   2. Identify 0x119 (registers at boot, then quiet) -- low priority.
-  3. Bridge design: read GA-Net, write DUET (reference/duet-nowplaying-protocol.md,
-     "iPod source"). Both text encodings are UTF-16BE, so the bridge copies strings.
-  4. CarPlay still emits no track metadata on any bus: that remains the firmware-patch
-     strand (honda-sasanqua-re DESIGN-Output-CarPlay-As-iPod.txt), independent of this.
 
 CAPTURE PROCEDURE (what worked)
   PINS -- probe the HU side, 12-pin connector D on the display-audio HU:

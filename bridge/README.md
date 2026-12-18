@@ -352,6 +352,13 @@ What remains:
   somehow. Harmless — the bridge sets the clock instead.
 - **No numeric elapsed time** appears in iPod mode. The progress bar may simply replace it;
   not proven either way.
+- **Fast skipping** — see "Fast-skip car test" above; the track-change sequence is too long.
+- **The phone's clock on the iMID** — sent like the proven 7:11 test, not yet seen on the iMID.
+  Whether the clock tick is accepted while a track is showing is untested; the bridge only
+  sends it in idle groups, as the stock radio does.
+- **Shuffle / repeat** — the phone sends both modes, but how (or whether) DUET carries them is
+  unknown: nothing captured mentions them. Find out by recording the stock radio with an iPod
+  while toggling them, or by sweeping the unexplained iPod-status bytes (`tools/duet/duet_sweep.py`).
 
 ## The USB-TTL adapter
 
