@@ -118,7 +118,9 @@ source, CarPlay switched off; 154 frames, all parity- and checksum-clean):**
   for XM receiver and HandsFreeLink" pin text, `0x119` is very likely the XM tuner (INFERRED).
 
 Consequence: to get text out of this head unit, something on GA-Net has to announce a display
-logical ID. The old iMID won't; the bridge has to, which means transmitting on the bus.
+logical ID. The old iMID won't; a bridge would have to, which means transmitting on the bus.
+The project did not take that route: the bridge reads now-playing from the iPhone over
+Bluetooth instead (bridge/README.md, 2026-12-17), so GA-Net is not on the bridge's path.
 
 PITFALL: three captures before this one showed only identical 340–620 µs pulses and no frames.
 The cause was **one half-seated pin (BUS−) in the owner's adapter harness**, which smeared every

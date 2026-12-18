@@ -3,16 +3,17 @@
 **Goal.** Get CarPlay "Now Playing" text onto the user's *installed* 2012–14 iMID. That
 iMID is kept because it hosts the front-camera video input (used for tight-space parking);
 the newer display-audio iMID can't take that video. The old iMID receives now-playing over
-**DUET**, and the new head unit has no DUET at all, so a small translator sits between them:
-it reads the head unit's **GA-Net** output and writes DUET.
+**DUET**, and the new head unit has no DUET at all, so a small translator writes DUET for it.
+It reads now-playing **straight from the iPhone over Bluetooth LE**, not from the head unit.
 
-> **How the metadata gets in.** CarPlay itself emits no track text on any bus — it hands the
-> sub-CPU a 3-byte `DIPO_IMID_STATUS_APPS` status and nothing else. So the plan is to patch the
-> head unit to report CarPlay as **iPod**, whose now-playing path already carries track text
-> out over GA-Net; the bridge then writes it to the iMID as the DUET **iPod** family (iPod icon,
-> UTF-16 text, no cover art). B_CAN carries no track text (measured); it carries the HU's clock,
-> which the bridge can use for the DUET time message. The firmware work is the sibling
-> **honda-sasanqua-re** project; this repo owns everything from there to the iMID.
+> **How the metadata gets in (2026-12-17).** The ESP32 pairs with the iPhone and reads Apple's
+> public **Apple Media Service**: title, album, artist, play state, position, queue count, and
+> the phone's clock via the Current Time Service. Measured on the owner's phone, including with
+> wired CarPlay running. It writes the DUET **iPod** family (iPod icon, UTF-16 text, no cover
+> art). The head unit is not involved: CarPlay hands its sub-CPU only a 3-byte "Apps" status,
+> and its GA-Net text goes only to devices announcing a display ID, which the old iMID side
+> does not (both MEASURED). The head-unit patch route (honda-sasanqua-re
+> `DESIGN-Output-CarPlay-As-iPod.txt`) is parked.
 
 Confidence markers: **Verified** / **Inferred** / **Open**.
 
@@ -74,11 +75,9 @@ Full pinout: [../reference/duet-pinout.csv](../reference/duet-pinout.csv).
   something answers. The bridge **should** reply `0x06` to the iMID's frames, and the sketch
   does — but it is not a gate: the Metra HDCC never answers, and the iMID polled 414 times and
   worked anyway. Replying just stops the polling.
-- **Input side** — the head unit's GA-Net text messages (iPod page), with CarPlay patched to
-  report as iPod (`honda-sasanqua-re` `docs/07-resona-extdisp.md`,
-  `docs/notes/DESIGN-Output-CarPlay-As-iPod.txt`). The GA-Net reader is not built yet. The
-  message format is measured on the stock radio (UTF-16BE, the same encoding as the DUET iPod
-  family); the display-audio head unit's own capture is next. Deployment of modified firmware is that project's open problem.
+- **Input side** — the iPhone over Bluetooth LE (Apple Media Service + Current Time Service),
+  [../bridge/esp32-duet-tx/ams.h](../bridge/esp32-duet-tx/ams.h). Built, and run against the
+  owner's phone with CarPlay active. No head-unit change, no GA-Net hardware.
 - The camera path is untouched (separate analog video into the iMID); the bridge only
   *adds* now-playing and is fully reversible (unplug it).
 
