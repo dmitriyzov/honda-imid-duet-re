@@ -249,11 +249,17 @@ fault and is not. `pkill -f duet_send.py` first if unsure.
 ## The clock: the bridge owns it
 
 **Send the time message and the iMID follows it** — verified by pushing a deliberately wrong
-7:11 AM and watching the display change. The bridge therefore **needs a time source** (the
-head unit's clock off B_CAN, message `0x16F97D54` — decoder in honda-sasanqua-re
-`tools/can/hu_time_16f97d54.py` — or a small RTC); it cannot leave the job to the iMID. On the
-one capture so far that message carried the HU's unset boot default (2013-01-01), so check it
-after the HU clock is set.
+7:11 AM and watching the display change. The bridge therefore **needs a time source**.
+
+**Chosen 2026-12-17: the iPhone's time, over the same Bluetooth link.** The phone offers the
+standard Current Time Service; on the owner's iPhone it returned correct local time (to the
+second) with the time zone, and notifies changes (MEASURED). `ams.h` reads it on every connect;
+the bridge sends it as the clock tick in each idle group, and in one idle group right after the
+phone connects, before the first track (the iMID only takes the time inside the idle group and
+keeps time itself in between). No extra hardware. Not yet seen on the iMID itself.
+The head unit's B_CAN clock (`0x16F97D54`, decoder in honda-sasanqua-re
+`tools/can/hu_time_16f97d54.py`) stays a fallback; it would need a CAN transceiver, and the one
+capture carried the HU's unset boot default (2013-01-01).
 
 The iMID's own clock menu stays **frozen** either way — with the time message, without it, and
 across a power cycle. That is also how the car behaves with its stock radio, so it is normal

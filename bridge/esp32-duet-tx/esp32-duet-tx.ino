@@ -15,6 +15,10 @@
 //     else "1 of 1"; no duration = full bar ("unknown"), per the owner's display policy.
 //   * No phone for PHONE_LOST_MS (or never connected): the idle keep-alive pair every ~5 s,
 //     which leaves the iMID on its clock screen. The status and the keep-alive are never mixed.
+//   * Clock: the iPhone's local time over Bluetooth (Current Time Service, in ams.h), sent as
+//     the clock tick inside every idle group, and in one idle group right after the phone
+//     connects (before the first track). The iMID keeps time itself in between, so a time
+//     change notified mid-track (DST) lands at the next idle group or reconnect.
 //
 // Serial (115200):  p = print state   f = forget all phone bonds
 //                   t Title|Album|Artist = show a fake track (bench test without a phone)
@@ -146,6 +150,24 @@ static void sendStatus() {
   duet_send_ipod_status((unsigned)ams.elapsedNow(), track, total, 1, percentNow(), 0);
 }
 
+// The idle keep-alive group, as proven on the car with duet_send.py (2026-11-22): keep-alive 1,
+// the clock tick when the phone's time is known (the stock HU puts it +14 ms after keep-alive 1;
+// a 7:11 AM test set the iMID's clock this way), then keep-alive 2 200 ms after keep-alive 1.
+// Sent ONLY while no track is showing: mixed with the status it flips the display to the clock.
+static void idleGroup() {
+  unsigned hh, mm; bool pm;
+  duet_send_keepalive1();
+  if (ams.timeNow(hh, mm, pm)) {
+    delay(14);
+    duet_send_time((uint8_t)hh, (uint8_t)mm, pm);
+    Serial.printf("%8lu [duet] idle group, clock %u:%02u %s\n", millis(), hh, mm, pm ? "PM" : "AM");
+    delay(186);
+  } else {
+    delay(200);
+  }
+  duet_send_keepalive2();
+}
+
 static void printState() {
   unsigned track, total;
   counter(track, total);
@@ -191,6 +213,15 @@ void loop() {
   const bool phonePresent = ams.connected || ams.injected || (ams.lastSeenMs &&
                             now - ams.lastSeenMs < PHONE_LOST_MS);
 
+  // Phone time arrived (or changed) while nothing is on screen: one idle group carrying it,
+  // before the first track -- the stock head unit does the same at power-up. The iMID only
+  // takes the time inside the idle group, and runs its own clock in between.
+  static uint32_t clockGen = 0;
+  if (!showing && seqStep < 0 && ams.timeValid && clockGen != ams.timeGen) {
+    clockGen = ams.timeGen;
+    idleGroup();
+  }
+
   // A track change, once the fields have settled.
   if (phonePresent && ams.trackGen != handledGen && now - ams.lastTrackFieldMs >= SETTLE_MS) {
     handledGen = ams.trackGen;
@@ -217,9 +248,7 @@ void loop() {
     if (now - lastStatus >= 1000) { lastStatus = now; sendStatus(); }
   } else if (now - lastKeep >= KEEPALIVE_MS) {
     lastKeep = now;
-    duet_send_keepalive1();
-    delay(200);
-    duet_send_keepalive2();
+    idleGroup();
   }
   delay(5);
 }

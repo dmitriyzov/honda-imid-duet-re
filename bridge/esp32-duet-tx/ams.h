@@ -29,6 +29,19 @@ struct AmsState {
   uint32_t    lastTrackFieldMs = 0;   // when the last of those arrived
   uint32_t    lastSeenMs = 0;         // last time the link was up
   bool        injected = false;       // a fake track typed on the serial port is showing
+  volatile bool     timeValid = false;  // phone time known (Current Time Service)
+  volatile uint32_t secOfDay = 0;       // phone's local time of day at timeStampMs
+  volatile uint32_t timeStampMs = 0;
+  volatile uint32_t timeGen = 0;        // bumps on every read/notification
+
+  // Local time now, from the last phone reading plus the ESP32's own clock.
+  bool timeNow(unsigned& hh12, unsigned& mm, bool& pm) const {
+    if (!timeValid) return false;
+    uint32_t t = (secOfDay + (millis() - timeStampMs) / 1000u) % 86400u;
+    unsigned h = t / 3600u;
+    mm = t / 60u % 60u; pm = h >= 12; hh12 = h % 12u ? h % 12u : 12u;
+    return true;
+  }
 
   float elapsedNow() const {          // Apple's formula: elapsed + (now - received) * rate
     float e = elapsedAt + rate * (millis() - elapsedStampMs) / 1000.0f;
@@ -97,35 +110,35 @@ static bool subscribe() {
   return true;
 }
 
-// Probe: does the iPhone offer the Bluetooth "Current Time Service" (0x1805) on this link?
-// Reads Current Time (0x2A2B: year u16 LE, month, day, h, m, s, weekday, 1/256 s, reason)
-// and Local Time Information (0x2A0F: time zone in 15-min steps, DST offset) and prints them.
-static void probeCurrentTime() {
+// Phone time: the iPhone's Bluetooth "Current Time Service" (0x1805), measured on the owner's
+// phone 2026-12-17 (correct local time, zone -300 min, notify supported). Current Time 0x2A2B =
+// year u16 LE, month, day, hour, minute, second, weekday, 1/256 s, adjust reason. Read once
+// per connection, then the phone notifies changes (manual change, time zone, DST).
+static void takeTime(const uint8_t* d, size_t n) {
+  if (n < 7 || d[4] > 23 || d[5] > 59 || d[6] > 59) return;
+  ams.secOfDay = d[4] * 3600u + d[5] * 60u + d[6];
+  ams.timeStampMs = millis();
+  ams.timeValid = true;
+}
+
+static void onTime(NimBLERemoteCharacteristic*, uint8_t* d, size_t n, bool) {
+  takeTime(d, n);
+  ams.timeGen++;
+}
+
+static void readTime() {
   NimBLEClient* c = NimBLEDevice::getServer()->getClient(conn);
   if (!c) return;
   NimBLERemoteService* s = c->getService(NimBLEUUID((uint16_t)0x1805));
-  if (!s) { Serial.println("[cts] the phone does NOT offer Current Time Service"); return; }
-  NimBLERemoteCharacteristic* ct = s->getCharacteristic(NimBLEUUID((uint16_t)0x2A2B));
-  if (!ct) { Serial.println("[cts] service present, Current Time characteristic missing"); return; }
+  NimBLERemoteCharacteristic* ct = s ? s->getCharacteristic(NimBLEUUID((uint16_t)0x2A2B)) : nullptr;
+  if (!ct) { if (ams_verbose) Serial.println("[time] phone offers no Current Time Service"); return; }
   NimBLEAttValue v = ct->readValue();
-  const uint8_t* d = v.data();
-  if (v.length() >= 7) {
-    Serial.printf("[cts] phone time %04u-%02u-%02u %02u:%02u:%02u (weekday %u, %u bytes:",
-                  d[0] | (d[1] << 8), d[2], d[3], d[4], d[5], d[6],
-                  v.length() > 7 ? d[7] : 0, (unsigned)v.length());
-    for (size_t i = 0; i < v.length(); i++) Serial.printf(" %02x", d[i]);
-    Serial.println(")");
-  } else {
-    Serial.printf("[cts] Current Time read returned %u bytes\n", (unsigned)v.length());
-  }
-  NimBLERemoteCharacteristic* lt = s->getCharacteristic(NimBLEUUID((uint16_t)0x2A0F));
-  if (lt) {
-    NimBLEAttValue w = lt->readValue();
-    if (w.length() >= 2)
-      Serial.printf("[cts] time zone %+d min, DST +%u min\n", (int8_t)w.data()[0] * 15,
-                    w.data()[1] == 255 ? 0 : w.data()[1] * 15);
-  }
-  Serial.printf("[cts] notify supported: %d\n", ct->canNotify());
+  takeTime(v.data(), v.length());
+  ams.timeGen++;
+  if (ct->canNotify()) ct->subscribe(true, onTime, true);
+  if (ams_verbose && ams.timeValid)
+    Serial.printf("[time] phone says %02u:%02u:%02u\n", ams.secOfDay / 3600,
+                  ams.secOfDay / 60 % 60, ams.secOfDay % 60);
 }
 
 static std::string readFull(uint8_t ent, uint8_t attr, const std::string& fallback) {
@@ -203,7 +216,7 @@ static void ams_poll() {
     lastTry = millis();
     subscribed = subscribe();
     if (ams_verbose) Serial.printf("[ams] %s\n", subscribed ? "subscribed" : "not ready, retrying");
-    if (subscribed) probeCurrentTime();
+    if (subscribed) readTime();
   }
   if (!linkUp && subscribed) { subscribed = false; chAttr = nullptr; }
   ams.connected = linkUp && subscribed;

@@ -38,6 +38,8 @@ int main(void) {
     duet_send_ipod_track("\xd0\xa2\xd1\x8b \xd0\xbd\xd0\xb5", "Single", "Chernikovskaya Hata",
                          148, 2252, nodelay);
     duet_send_ipod_track("Butterfly", "", "Crazy Town", 5, 0, nodelay);
+    duet_send_time(3, 55, 0);  duet_send_time(10, 33, 0);  duet_send_time(1, 28, 1);
+    duet_send_time(12, 5, 1);  duet_send_time(8, 38, 1);
     return 0;
 }
 '''
@@ -64,6 +66,8 @@ def expected():
         out += [E.ipod_status(0, boundary=True, **k), E.ipod_status(1, **k),
                 E.ipod_nowplaying(E.IPOD_TITLE, title), E.ipod_nowplaying(E.IPOD_ALBUM, album),
                 E.ipod_nowplaying(E.IPOD_ARTIST, artist)]
+    out += [E.clock_tick(3, 55), E.clock_tick(10, 33), E.clock_tick(1, 28, pm=True),
+            E.clock_tick(12, 5, pm=True), E.clock_tick(8, 38, pm=True)]
     return [w(p).hex() for p in out]
 
 
