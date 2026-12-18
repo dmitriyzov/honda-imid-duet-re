@@ -288,7 +288,9 @@ def _send_ipod_seq(link, state, title, artist, album):
     k = (dict(track=state['track'], total=total, show_count=True) if total
          else dict(track=1, total=1, show_count=True))
     k['percent'] = 1
+    speed = state.get('speed', 1.0)          # --ramp: every pause divided by this
     for kind, pause in SEQS[state.get('seq', 'full')]:
+        pause = pause / speed
         if kind == 'st0b':
             link.send(E.ipod_status(0, boundary=True, **k))
         elif kind == 'st1':
@@ -305,7 +307,8 @@ def _send_ipod_seq(link, state, title, artist, album):
 
 
 def _send_track(link, mode, state, title, artist, album):
-    if state.get('family') == 'ipod' and state.get('seq', 'full') != 'full':
+    if state.get('family') == 'ipod' and (state.get('seq', 'full') != 'full'
+                                          or state.get('speed', 1.0) != 1.0):
         state['track'] = state.get('track', 0) % 99 + 1
         _send_ipod_seq(link, state, title, artist, album)
         state['elapsed'] = 0
@@ -395,6 +398,18 @@ def main():
                          "last one up. Watch whether EACH number appears on the iMID")
     ap.add_argument("--skip-gap", type=float, default=0.5, metavar="SEC",
                     help="seconds between fake songs in --skip-test (default 0.5, a fast thumb)")
+    ap.add_argument("--ramp", action="store_true",
+                    help="interactive speed ramp: send --tracks numbered songs at 1.0x, ask "
+                         "whether you saw them all, then 1.1x, 1.2x ... until you say no. "
+                         "Speed divides every pause in the --seq sequence; frame transmit time "
+                         "is fixed by the baud rate and does not shrink")
+    ap.add_argument("--tracks", type=int, default=6, metavar="N",
+                    help="songs per round in --ramp (default 6)")
+    ap.add_argument("--ramp-step", type=float, default=0.1, metavar="X",
+                    help="speed increase per round in --ramp (default 0.1)")
+    ap.add_argument("--hold", type=float, default=1.0, metavar="SEC",
+                    help="in --ramp, how long each title stays up before the next song "
+                         "(default 1.0, enough to read it; the sequence speed is what's tested)")
     ap.add_argument("--list", action="store_true", help="list serial ports and exit")
     ap.add_argument("--dry-run", action="store_true", help="print frames instead of sending")
     a = ap.parse_args()
@@ -514,6 +529,48 @@ def main():
             print("\ndone. Which variants put anything on the list screen?")
         except KeyboardInterrupt:
             print("\nstopped early")
+        link.stop.set()
+        return
+
+    if a.ramp:
+        if a.family != "ipod":
+            sys.exit("--ramp applies to --family ipod only")
+        pauses = sum(p for _, p in SEQS[a.seq]) + 2 * sum(p for k, p in SEQS[a.seq]
+                                                           if k in ('clr', 'text'))
+        print("\nSPEED RAMP: sequence '%s' (%.0f ms of pauses at 1.0x), %d songs per round, "
+              "each held %.1f s.\nThe top line shows the song number and the speed, e.g. "
+              "'3 of 6  x1.2'.\n" % (a.seq, pauses * 1000, a.tracks, a.hold))
+        speed, last_good = 1.0, None
+        try:
+            time.sleep(1.0)
+            while True:
+                state['speed'] = speed
+                worst = 0.0
+                for i in range(1, a.tracks + 1):
+                    t0 = time.monotonic()
+                    send_track(link, a.mode, state, "%d of %d  x%.1f" % (i, a.tracks, speed),
+                               "Speed ramp", "Round x%.1f" % speed)
+                    took = time.monotonic() - t0
+                    worst = max(worst, took)
+                    time.sleep(a.hold)
+                print("  x%.1f: sequence took up to %.2f s (pauses %.0f ms)"
+                      % (speed, worst, pauses * 1000 / speed))
+                ans = input("  Did you see ALL %d numbers at x%.1f?  y = faster, n = it broke, "
+                            "r = repeat this speed, q = quit: " % (a.tracks, speed)).strip().lower()
+                if ans == "r":
+                    continue
+                if ans == "y":
+                    last_good = speed
+                    speed = round(speed + a.ramp_step, 2)
+                    continue
+                if ans == "n":
+                    print("\n  RESULT: x%.1f broke. Last speed you confirmed: %s."
+                          % (speed, "x%.1f" % last_good if last_good else "none"))
+                    print("  Tell Claude both numbers and the --seq you used (%s)." % a.seq)
+                break
+        except (KeyboardInterrupt, EOFError):
+            print("\n  stopped. Last speed you confirmed: %s"
+                  % ("x%.1f" % last_good if last_good else "none"))
         link.stop.set()
         return
 

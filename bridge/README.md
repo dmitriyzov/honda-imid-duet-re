@@ -99,8 +99,11 @@ iMID really needs is OPEN; `tools/duet/duet_send.py --seq` tries shorter ones:
 | `minimal` | 1 status, text, no blanking (~0.15 s) | ? |
 | `textonly` | text alone | control: should show nothing |
 
-Run each with `--skip-test 8` (eight numbered fake songs, 0.5 s apart) and note which numbers
-appear. The fastest variant that shows every number goes into `duet_tx.h`.
+Primary method (owner's design): `--ramp` sends numbered songs at 1.0x, asks whether all
+appeared, then 1.1x, 1.2x ... until one breaks; the last confirmed speed is the answer for that
+`--seq`. Speed divides the pauses only; the ~0.3 s of frame transmit time per sequence is fixed
+by the baud rate. `--skip-test 8` (eight songs 0.5 s apart) remains for a quick pass/fail. The
+fastest setting that shows every number goes into `duet_tx.h`.
 
 ## Wiring
 
