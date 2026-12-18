@@ -13,7 +13,7 @@ Three devices live here, none of them the CarPlay head unit:
 
 The CarPlay head-unit firmware ("Sasanqua", which sends now-playing over **GA-Net** and only
 the clock over B_CAN — never DUET) is a
-separate project: **[honda-sasanqua-re](https://github.com/dmitriyzov/honda-sasanqua-re)** (**still private** — the link will 404 for now).
+separate project: **[honda-sasanqua-re](https://github.com/dmitriyzov/honda-sasanqua-re)**.
 The two repos meet at exactly one seam — the CarPlay→iMID bridge — and each points at the
 other there.
 
@@ -68,7 +68,7 @@ none of which is here. See [LICENSE](LICENSE) and [LEGAL.md](LEGAL.md).
 
 ## Related
 
-- **[honda-sasanqua-re](https://github.com/dmitriyzov/honda-sasanqua-re)** (**private for now**) — the 2015–16
+- **[honda-sasanqua-re](https://github.com/dmitriyzov/honda-sasanqua-re)** — the 2015–16
   Mitsubishi/Melco "Sasanqua" CarPlay head-unit firmware (MEF package, camera exit-delay,
   V850 syscon and its GA-Net output, the CarPlay-as-iPod masquerade). That repo is the source
   of the now-playing data this bridge forwards.
