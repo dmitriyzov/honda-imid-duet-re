@@ -8,8 +8,8 @@ No CAN parts: the clock comes from the phone (Current Time Service), not B-CAN.
 ## The circuit in one picture
 
 ```
-ACC 12 V ──fuse 1 A──┬──Schottky──► buck 12→5 V ──5 V──┬──► ESP32 DevKit VIN
-                     │      TVS to GND at buck input   └──► 74AHCT125 VCC (pin 14)
+ACC 12 V ──fuse 1 A──┬──► Pololu D36V28F5 ──5 V──┬──► ESP32 DevKit VIN
+                     │                            └──► 74AHCT125 VCC (pin 14)
                      │
                      └──────────────────────────────────────► iMID A30 / radio B14  (DUET_CONT)
 
@@ -24,14 +24,17 @@ All grounds (buck, ESP32, 74AHCT125) ──► bare chassis
 | # | Part | Example | Why | Status |
 |---|---|---|---|---|
 | 1 | ESP32 with Bluetooth LE | ESP32 DevKit V1 (ESP-WROOM-32) | runs the sketch; GPIO17 = DUET TX | **in hand**, flashed with the bridge |
-| 2 | 12 V → 5 V step-down, ≥ 0.5 A | 8-30 V in / 5 V 3 A module (no reverse-polarity protection), or Pololu D24V10F5, or a car USB adapter cut open | powers the ESP32 and the shifter from ACC | to buy |
-| 3 | Schottky diode, ≥ 1 A, ≥ 40 V | 1N5819 or SS34 | reverse-polarity protection for #2 (the cheap module has none) | to buy |
-| 4 | TVS diode, ~24-27 V standoff | P6KE27A (through-hole) or SMBJ24A (SMD) | clamps car voltage spikes at #2's input; across +/GND after the diode | to buy |
-| 5 | Fuse + holder, 1 A | inline blade holder, or add-a-fuse if tapping the fuse box | protects the tap wire | to buy |
-| 6 | 3.3 V → 5 V level shifter | SN74AHCT125N (DIP-14) + 0.1 µF ceramic | DUET_TX idles at 5.1 V, so the ESP32's 3.3 V output must be raised. AHCT reads 3.3 V as high and drives a full 5 V push-pull, like the FTDI adapter set to 5 V that was proven on the car | to buy |
-| 7 | Ring terminal + wire | M6 ring, 18-22 AWG | **bare chassis** ground; mandatory (SH_DUET B15 floats without the radio) | to buy / in hand |
-| 8 | Perfboard + female headers | 5×7 cm protoboard, 2× 1×15 female headers | permanent soldered board, ESP32 removable for reflashing; no breadboard in the car | to buy (headers) |
-| 9 | Enclosure, heat shrink, wire | small ABS box | | to buy |
+| 2 | 12 V → 5 V step-down with built-in protection | **Pololu D36V28F5** (#3782, ~$32): input up to 50 V, reverse-voltage protection up to 40 V, over-current, short-circuit and over-temperature shutoff (per pololu.com, 2026-12-20) | powers the ESP32 and the shifter from ACC; needs no extra diodes | to buy |
+| 3 | Fuse + holder, 1 A | inline blade holder, or add-a-fuse if tapping the fuse box | protects the tap wire | to buy |
+| 4 | 3.3 V → 5 V level shifter | SN74AHCT125N (DIP-14) + 0.1 µF ceramic | DUET_TX idles at 5.1 V, so the ESP32's 3.3 V output must be raised. AHCT reads 3.3 V as high and drives a full 5 V push-pull, like the FTDI adapter set to 5 V that was proven on the car | to buy |
+| 5 | Ring terminal + wire | M6 ring, 18-22 AWG | **bare chassis** ground; mandatory (SH_DUET B15 floats without the radio) | to buy / in hand |
+| 6 | Perfboard + female headers | 5×7 cm protoboard, 2× 1×15 female headers | permanent soldered board, ESP32 removable for reflashing; no breadboard in the car | to buy (headers) |
+| 7 | Enclosure, heat shrink, wire | small ABS box | | to buy |
+
+Why not a cheaper converter: generic 8-30 V modules and Pololu's small D24V10F5 / D36V6F5
+have **no** reverse-voltage protection (their pages say so), so they would need an added
+diode. The D36V28F5's 50 V input limit also covers the turn-on spike that long supply leads
+cause (Pololu: spikes can reach about twice the input voltage), so no clamp diode either.
 
 Unused 74AHCT125 gates: tie their inputs (pins 5, 9, 12) to GND and their OE pins (4, 10, 13) to
 5 V. Put the 0.1 µF from pin 14 to pin 7 (GND), close to the chip.
@@ -48,5 +51,4 @@ clamp. No SN65HVD230 / CAN parts (clock is from the phone).
   is adapted. Decide with the dash apart.
 - **DUET_CONT current.** It is a ~12 V wake/enable driven from ACC by the stock radio; its draw
   is not measured but is expected to be small. It shares the 1 A fused ACC feed.
-- **Idle current** of the buck module is unknown (the listing does not name the chip); harmless
-  on ACC.
+- **Idle current** of the D36V28F5 is 2-3 mA; harmless, since it is on ACC.
