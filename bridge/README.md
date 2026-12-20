@@ -136,6 +136,8 @@ fastest setting that shows every number goes into `duet_tx.h`.
 
 ## Wiring
 
+Parts for the permanent install, with a one-picture circuit: [PARTS.md](PARTS.md).
+
 The signal names are the **head unit's** point of view, so they do **not** cross. Wiring by
 label alone inverts this and nothing works.
 
@@ -192,7 +194,7 @@ exactly this. See the source section of the protocol reference for the evidence.
 1. **Set the adapter's jumper to 5 V** — `DUET_TX` measured 5.1 V idle. No divider needed.
 2. Wire TX → `A29`, RX → `A13`, GND → **bare chassis**. **Leave `DUET_CONT` (A30) alone** — it
    must stay energised or the iMID will not say a word — and make sure nothing else is driving
-   `A13` at the same time as the adapter.
+   `A29` at the same time as the adapter.
 3. `--mode hdcc` (run it with plain `python3`, **not** `python3 -I` — isolated mode hides the
    user site-packages where pyserial lives, and reports it as missing). This is a byte-exact replica of a shipping product, so it *must* work. The
    iMID should start ACKing within a few seconds. **If it does not, stop** — the problem is
@@ -334,9 +336,9 @@ the iMID goes completely silent — no polls, nothing to receive, and nothing yo
 acted on. This looks identical to a wiring fault. Measure `B14` before debugging anything else.
 
 **For bench testing you can avoid the jumper entirely.** Leave the stock radio plugged in so it
-keeps asserting `DUET_CONT`, and disconnect only the **`DUET_RX` conductor (radio `B4` → iMID
-`A13`)** so the adapter is the only thing driving the iMID's input. The adapter's RX can share
-`A29` with the radio — listening does not conflict. With no HU and no HDCC the iMID never even
+keeps asserting `DUET_CONT`, and disconnect only the **`DUET_TX` conductor (radio `B5` → iMID
+`A29`)** so the adapter is the only thing driving the iMID's input. The adapter's RX can share
+`A13` with the radio — listening does not conflict. With no HU and no HDCC the iMID never even
 brings up its DUET transmitter — 67 s of capture, zero frames, one wire flat idle-high — and
 `DUET_CONT` is the likely enable. Never probe or drive it: static ~12 V.
 
