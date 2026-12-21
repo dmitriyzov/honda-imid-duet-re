@@ -29,13 +29,15 @@ WHERE WE ARE
 
 STATUS: PARKED (2026-12-17). The bridge reads now-playing from the iPhone over Bluetooth
 (Apple Media Service), measured working with CarPlay; see bridge/README.md. GA-Net is no
-longer on the bridge's path. CORRECTION 2026-12-20: the mid-play new-HU recordings
-(ganet-new-radio-ipod-and-cd.csv, ganet-capture-new-radio-cd-playing.csv) are SMEARED and
-decode to 0 frames, so they show nothing either way; an earlier version of this note called
-them "empty of text". The only decodable new-HU capture is
-ganet-another-ipod-capture-after-restart.csv (17 s, 154 frames, no class-0x60 text). Text
-from the new HU during playback is therefore NOT measured, only predicted by the display-ID
-rule.
+longer on the bridge's path.
+
+GA-Net CAPTURES ON DISK (Saleae Logic captures/, re-decoded 2026-12-20 with
+tools/iebus/iebus_decode.py --stats / --messages --max 100000; all parity-clean):
+  ganet-probably-good-capture.csv           stock radio   73 s  625 frames  track text
+  ganet-good-capture-500kss.csv             stock radio   37 s  188 frames  track text
+  ganet-another-ipod-capture-after-restart.csv  CarPlay HU  17 s  154 frames  no class-0x60 text
+An earlier version of this note also cited "a mid-play new-HU recording (track changes,
+then CD)"; no such file is in the folder, so that sentence is withdrawn.
 
 WHAT IS LEFT (OPEN, only if GA-Net is ever needed again)
   1. What a display device must say and answer. Candidate: announce {01 01 <display ID> ck}
