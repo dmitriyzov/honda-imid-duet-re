@@ -33,7 +33,10 @@ All grounds (buck, ESP32, 74AHCT125) ──► bare chassis
 
 Why not a cheaper converter: generic 8-30 V modules and Pololu's small D24V10F5 / D36V6F5
 have **no** reverse-voltage protection (their pages say so), so they would need an added
-diode. The D36V28F5's 50 V input limit also covers the turn-on spike that long supply leads
+diode. Reverse-voltage protection only matters if + and − are swapped (a wiring mistake or
+reversed jump leads): checking the two supply wires with a multimeter before connecting makes
+the **Pololu D36V6F5** (#3792, ~$7, 5 V 600 mA, up to 50 V input, over-current/short/thermal
+shutoff, no reverse protection) an acceptable cheaper choice. The D36V28F5's 50 V input limit also covers the turn-on spike that long supply leads
 cause (Pololu: spikes can reach about twice the input voltage), so no clamp diode either.
 
 Unused 74AHCT125 gates: tie their inputs (pins 5, 9, 12) to GND and their OE pins (4, 10, 13) to
