@@ -7,31 +7,25 @@ No CAN parts: the clock comes from the phone (Current Time Service), not B-CAN.
 
 ## The circuit in one picture
 
-```
-ACC 12 V ──fuse 1 A──┬──► Pololu buck (5 V out) ──5 V──┬──► ESP32 DevKit VIN
-                     │                                  └──► SparkFun converter HV
-                     │
-                     └────────────────────────────────────────► iMID A30 / radio B14  (DUET_CONT)
+![Bridge wiring diagram](wiring.svg)
 
-ESP32 3V3 pin ──────────────► SparkFun converter LV
+Every connection, wire by wire:
 
-ESP32 GPIO17 (3.3 V) ──► SparkFun LV1 ═[channel 1]═ HV1 ── 5 V ──► iMID A29 / radio B5 (DUET_TX)
+| From | To | Carries |
+|---|---|---|
+| ACC +12 V (switched) | 1 A fuse | 12 V |
+| fuse | Pololu buck VIN | 12 V |
+| fuse | iMID A30 / radio B14 (`DUET_CONT`) | 12 V |
+| buck VOUT | ESP32 VIN | 5 V |
+| buck VOUT | SparkFun HV | 5 V |
+| ESP32 3V3 | SparkFun LV | 3.3 V |
+| ESP32 GPIO17 | SparkFun LV1 | data, 3.3 V |
+| SparkFun HV1 | iMID A29 / radio B5 (`DUET_TX`) | data, 5 V |
+| ESP32 GND | SparkFun GND (either one; they are joined) | ground |
+| buck GND, ESP32 GND | bare chassis (ring terminal) | ground |
 
-All grounds (buck GND, ESP32 GND, SparkFun GND) ──► bare chassis
-```
-
-SparkFun Logic Level Converter, BOB-12009, header pins as printed on the board (schematic
-`Logic_Level_Bidirectional.pdf`, rev V01, sparkfun.com):
-
-```
-  Low-voltage side (JP1)          High-voltage side (JP2)
-  LV1  ◄── ESP32 GPIO17           HV1  ──► DUET_TX (A29 / B5)
-  LV2      unused, leave open     HV2      unused, leave open
-  LV   ◄── ESP32 3V3              HV   ◄── 5 V from the buck
-  GND  ◄── ground                 GND  ◄── ground (same ground; one is enough)
-  LV3      unused, leave open     HV3      unused, leave open
-  LV4      unused, leave open     HV4      unused, leave open
-```
+Pin names are as printed on the SparkFun BOB-12009 (schematic `Logic_Level_Bidirectional.pdf`,
+rev V01). Leave LV2-4 and HV2-4 unconnected.
 
 ## Parts
 
