@@ -1,5 +1,10 @@
 DUET BENCH BRING-UP + CAPTURE CHECKLIST
 =======================================
+STATUS 2026-12-24: historical. The captures this checklist planned were taken and DUET is
+decoded (reference/duet-nowplaying-protocol.md). Its guesses about which source to pose as
+(CD/BT rather than iPod) were overtaken: the iPod family works and is what the bridge sends.
+The pin and voltage-safety notes still apply.
+
 Goal: power the stock screenless radio (39100-T0A-A213-M1) alone on the bench, find the
 DUET line, and capture it while changing known radio state — WITHOUT the iMID and without
 touching the car. Resolves the DUET physical layer, framing, handshake, and several field

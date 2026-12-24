@@ -99,13 +99,15 @@ Whether the bridge must emit either one before the iMID accepts now-playing is s
 and is the first thing the bench session should settle. If it does, the beacon is the cheap
 option: five fixed frames with only the minute varying.
 
-## Masquerade as a HU-fed source — **Inferred**
+## Which source family the bridge sends — **Verified: iPod**
 
-The old iMID **hosts iPod/USB itself** (it generates that now-playing internally), so it
-likely has no DUET receive-path for externally-fed iPod/USB. The sources it *displays from
-DUET* are the **HU-fed** ones: CD, Radio, probably BT. So the bridge should masquerade as a
-HU-fed source — **CD-Text is the top target** (title/artist/album, the exact fields we
-need). The decoded now-playing frames captured so far were a CD source, which supports this.
+An early inference held that the iMID, which hosts iPod/USB itself, would have no DUET path
+for externally fed iPod text, so the bridge would have to pose as a CD. **That was wrong.** The
+iPod/USB family (`op 0x30` byte 2 = `0x06`, `op 0x50` sub-type `0x06`, UTF-16BE) was decoded
+and driven on the car: the iMID shows it with an iPod icon, accented and Cyrillic text, a track
+counter and a progress bar, with its own USB port empty. The bridge sends the iPod family; the
+disc (CD) family stays available as a fallback. See
+[../reference/duet-nowplaying-protocol.md](../reference/duet-nowplaying-protocol.md) ("iPod source").
 
 ## Artwork is out of reach — **still true, but the reasoning was wrong**
 

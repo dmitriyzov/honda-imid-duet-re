@@ -10,9 +10,9 @@ An index by what you're trying to do, not by what we happened to look at.
 2. [01-duet-imid-bridge.md](01-duet-imid-bridge.md) — the bridge plan end to end: which
    wire, what else is on the bus, the handshake and ACK rules, the presence beacon, and the open
    question (does the iMID need the HU's periodic traffic before it accepts text).
-3. [../bridge/README.md](../bridge/README.md) — the built transmit side (portable C99 +
-   ESP32 sketch), the wiring, and why the metadata comes in on the **CD/USB** path rather
-   than from CarPlay directly.
+3. [../bridge/README.md](../bridge/README.md) — the built bridge (portable C99 + ESP32
+   sketch): now-playing and the clock from the iPhone over Bluetooth LE, written as the
+   iPod-family DUET messages. Parts and wiring diagram: [../bridge/PARTS.md](../bridge/PARTS.md).
 4. [../tools/duet/duet_decode.py](../tools/duet/duet_decode.py) — feed it a Saleae CSV and
    it prints each frame decoded and checksum-checked. It **deglitches first**; an unfiltered
    decode of these captures is wrong in ways that look right.
@@ -36,9 +36,9 @@ An index by what you're trying to do, not by what we happened to look at.
    logic analyzer sees *nothing* on it. Start at
    [notes/GA-Net-HANDOFF.txt](notes/GA-Net-HANDOFF.txt) for the turnkey procedure, with
    [../reference/ga-net.md](../reference/ga-net.md) for the pins, the front end and the frame
-   format, then decode with [../tools/iebus/](../tools/iebus/). This is the **live task** on
-   the display-audio car: GA-Net is where now-playing has to be, by elimination, and not one
-   byte of it has been captured yet.
+   format, then decode with [../tools/iebus/](../tools/iebus/). Captured and decoded on the
+   car 2026-12-17 (stock radio: track text; display-audio HU: no text to the old iMID), then
+   **parked**: the bridge no longer needs GA-Net.
 
 ## "I want to understand the hardware"
 
@@ -74,12 +74,14 @@ firmware section in [01-duet-imid-bridge.md](01-duet-imid-bridge.md).
   screen is opened with **SELECT on the head unit**, and the CarPlay unit has no such button
   and no DUET pins. The fallback text is harmless too: it is what the iMID draws instead of the
   track count, and the bridge always sends a count.
-**Decided, not open:** the metadata source. CarPlay will be made to report as **CD (or USB)**
-upstream, so the bridge reads the external-display path that already carries track text — not
-anything CarPlay-specific. **The CD icon is no longer the cost**: the iPod/USB family is
-decoded and renders with an iPod icon and UTF-16 text. Cover art remains out of reach. See
-[../bridge/README.md](../bridge/README.md) and the sibling
-[honda-sasanqua-re](https://github.com/dmitriyzov/honda-sasanqua-re) repo.
+**Decided, not open (2026-12-17):** the metadata source is **the iPhone itself, over Bluetooth
+LE** (Apple Media Service, plus Current Time Service for the clock), measured working with
+wired CarPlay running. No head-unit patch and no GA-Net hardware. The bridge writes the
+**iPod/USB family** (iPod icon, UTF-16 text). Cover art remains out of reach: AMS carries
+none. The earlier plan (make CarPlay report as CD/iPod upstream and read the head unit's
+output) is parked in the sibling
+[honda-sasanqua-re](https://github.com/dmitriyzov/honda-sasanqua-re) repo. See
+[../bridge/README.md](../bridge/README.md).
 
 **Solved since the last pass:** the payload pad length (71 bytes), the frame **length/opcode**
 structure, and the **handshake** — the iMID initiates, and answering its poll with `0x06` is
