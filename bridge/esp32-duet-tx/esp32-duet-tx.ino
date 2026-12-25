@@ -114,7 +114,8 @@ static unsigned percentNow() {
 }
 
 // The track-change sequence runs one frame per loop() pass (duet_ipod_track_step), so BLE
-// updates keep flowing and a newer skip restarts it at once instead of waiting ~1 s.
+// updates keep flowing and a newer skip restarts it at once. The minimal sequence (2026-12-25
+// bench) takes ~0.2 s; the title is on the wire ~30 ms after the skip.
 static int         seqStep = -1;               // -1 = no sequence in flight
 static uint32_t    seqDue = 0;
 static std::string seqTitle, seqAlbum, seqArtist;
@@ -139,7 +140,7 @@ static void runSequence() {
   unsigned pause = duet_ipod_track_step(seqStep, seqTitle.c_str(), seqAlbum.c_str(),
                                         seqArtist.c_str(), seqTrack, seqTotal);
   seqDue = millis() + pause;
-  if (seqStep == 7) Serial.printf("%8lu [duet] title on the wire\n", millis());
+  if (seqStep == DUET_IPOD_TITLE_STEP) Serial.printf("%8lu [duet] title on the wire\n", millis());
   if (++seqStep >= DUET_IPOD_TRACK_STEPS) seqStep = -1;
 }
 

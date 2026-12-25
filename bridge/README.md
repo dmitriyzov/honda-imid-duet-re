@@ -112,27 +112,28 @@ mobile data per track. **Not built:** the bridge has no known way to put an imag
 iMID (see "Album artwork" in [../README.md](../README.md)), so a fetched cover would have
 nowhere to go. Revisit only if an image path to the iMID turns up.
 
-## Fast-skip car test (pending): how short can the track-change sequence be?
+## Fast skip: the minimal sequence is now the default (bench-measured 2026-12-25)
 
-The owner skips through songs to read titles, about one skip every 0.5 s. The proven
-sequence (copied from the head unit) blanks the three lines first and sends the title only
-~1 s later, so at that pace every sequence is interrupted before its title and the iMID shows
-blank lines until skipping stops (measured from the bridge log 2026-12-17). Which steps the
-iMID really needs is OPEN; `tools/duet/duet_send.py --seq` tries shorter ones:
+The owner skips through songs to read titles, about one skip every 0.5 s. The head unit's own
+sequence blanks the lines and sends the title only ~1 s later, so at that pace the iMID showed
+blank lines until skipping stopped (bridge log, 2026-12-17). The desk-bench test settled it.
+Each `--seq` below was a five-song burst, filmed on a phone:
 
-| `--seq` | what it sends | expected |
-|---|---|---|
-| `full` | the head unit's sequence (~1 s) | works (proven 2026-11-22) |
-| `nopause` | same minus the 480 ms pause (~0.5 s) | ? |
-| `short` | 1 status, blank, 1 status, text (~0.3 s on the wire) | ? |
-| `minimal` | 1 status, text, no blanking (~0.15 s) | ? |
-| `textonly` | text alone | control: should show nothing |
+| `--seq` | what it sends | per track | blank → title | result |
+|---|---|---|---|---|
+| `full` | the head unit's sequence | ~1.0 s | — | every title |
+| `nopause` | same minus the 480 ms pause | 0.87 s | 0.56–0.63 s | every title |
+| `short` | 1 status, blank, 1 status, text | 0.4 s | 0.20–0.28 s | every title |
+| `minimal` | 1 boundary status, then the text | 0.2 s | **0.03–0.07 s** | every title, no leftovers |
 
-Primary method (owner's design): `--ramp` sends numbered songs at 1.0x, asks whether all
-appeared, then 1.1x, 1.2x ... until one breaks; the last confirmed speed is the answer for that
-`--seq`. Speed divides the pauses only; the ~0.3 s of frame transmit time per sequence is fixed
-by the baud rate. `--skip-test 8` (eight songs 0.5 s apart) remains for a quick pass/fail. The
-fastest setting that shows every number goes into `duet_tx.h`.
+The boundary status blanks all three lines by itself, and the blank holds while the text is
+late (2.5 s tested). Each field can arrive on its own and appears without a redraw.
+
+`duet_tx.h` now sends `minimal` by default: `duet_ipod_track_step`, 4 steps. The proven head-unit
+sequence is kept as `duet_ipod_track_step_full`, the fallback if the car behaves differently.
+Still OPEN: confirmation on the car itself. Details are in
+[../reference/duet-nowplaying-protocol.md](../reference/duet-nowplaying-protocol.md), "Fast-skip
+sequences on the desk bench".
 
 ## Wiring
 

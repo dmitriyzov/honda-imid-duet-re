@@ -213,17 +213,43 @@ static void duet_send_ipod_text(uint8_t field, const char *utf8) {
     duet_send_ipod_field(field, n ? u : NULL, n);
 }
 
-/* The iPod track-change sequence, copied from the head unit and proven on the car
- * (tools/duet/duet_send.py _send_track, family ipod). The iMID drops text that does not
- * arrive inside this sequence. Takes ~1.0 s. Pass total = 0 to show "1 of 1".
+/* The iPod track change: one boundary status, then the three text fields. This is
+ * duet_send.py --seq minimal. Bench-measured 2026-12-25 (reference/duet-nowplaying-protocol.md,
+ * "Fast-skip sequences on the desk bench"):
+ *   - the boundary status ALONE blanks all three fields;
+ *   - the title shows 0.03-0.07 s after the change;
+ *   - the blank holds while the text is late (2.5 s tested);
+ *   - each field can arrive on its own, and appears without a redraw.
+ * Not yet confirmed on the car; duet_ipod_track_step_full() below is the proven fallback.
+ * Pass total = 0 to show "1 of 1".
  *
- * duet_ipod_track_step() sends ONE frame of it and returns the pause the head unit leaves
- * after that frame, so a caller can run the sequence without blocking and abandon it when a
- * newer track arrives. Steps 0..DUET_IPOD_TRACK_STEPS-1. */
-#define DUET_IPOD_TRACK_STEPS 10
+ * duet_ipod_track_step() sends ONE frame and returns the pause after it, so a caller can run
+ * the sequence without blocking and abandon it when a newer track arrives. Steps
+ * 0..DUET_IPOD_TRACK_STEPS-1; DUET_IPOD_TITLE_STEP is the one that puts the title on the wire.
+ * A caller may also send step 0 alone at the skip and each field later, as the phone reports
+ * it (duet_send_ipod_text). */
+#define DUET_IPOD_TRACK_STEPS 4
+#define DUET_IPOD_TITLE_STEP  1
 
 static unsigned duet_ipod_track_step(int step, const char *title, const char *album,
                                      const char *artist, unsigned track, unsigned total) {
+    if (!total) { track = 1; total = 1; }
+    switch (step) {
+    case 0: duet_send_ipod_status(0, track, total, 1, 1, 1); return 5;   /* blanks the screen */
+    case 1: duet_send_ipod_text(DUET_IPOD_TITLE,  title);  return 5;
+    case 2: duet_send_ipod_text(DUET_IPOD_ALBUM,  album);  return 5;
+    case 3: duet_send_ipod_text(DUET_IPOD_ARTIST, artist); return 5;
+    }
+    return 0;
+}
+
+/* FALLBACK: the head unit's own sequence, copied from captures and proven on the car
+ * (duet_send.py --seq full), about 1.0 s. Swap it in if the minimal one misbehaves in the car. */
+#define DUET_IPOD_TRACK_STEPS_FULL 10
+#define DUET_IPOD_TITLE_STEP_FULL  7
+
+static unsigned duet_ipod_track_step_full(int step, const char *title, const char *album,
+                                          const char *artist, unsigned track, unsigned total) {
     if (!total) { track = 1; total = 1; }
     switch (step) {
     case 0: duet_send_ipod_status(0, track, total, 1, 1, 1); return 40;
@@ -244,6 +270,12 @@ static void duet_send_ipod_track(const char *title, const char *album, const cha
                                  unsigned track, unsigned total, void (*delay_ms)(unsigned)) {
     for (int s = 0; s < DUET_IPOD_TRACK_STEPS; s++)
         delay_ms(duet_ipod_track_step(s, title, album, artist, track, total));
+}
+
+static void duet_send_ipod_track_full(const char *title, const char *album, const char *artist,
+                                      unsigned track, unsigned total, void (*delay_ms)(unsigned)) {
+    for (int s = 0; s < DUET_IPOD_TRACK_STEPS_FULL; s++)
+        delay_ms(duet_ipod_track_step_full(s, title, album, artist, track, total));
 }
 
 /* The idle keep-alive pair (nothing playing): the iMID shows its clock screen. Send

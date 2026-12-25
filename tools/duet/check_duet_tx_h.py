@@ -38,6 +38,9 @@ int main(void) {
     duet_send_ipod_track("\xd0\xa2\xd1\x8b \xd0\xbd\xd0\xb5", "Single", "Chernikovskaya Hata",
                          148, 2252, nodelay);
     duet_send_ipod_track("Butterfly", "", "Crazy Town", 5, 0, nodelay);
+    duet_send_ipod_track_full("\xd0\xa2\xd1\x8b \xd0\xbd\xd0\xb5", "Single", "Chernikovskaya Hata",
+                              148, 2252, nodelay);
+    duet_send_ipod_track_full("Butterfly", "", "Crazy Town", 5, 0, nodelay);
     duet_send_time(3, 55, 0);  duet_send_time(10, 33, 0);  duet_send_time(1, 28, 1);
     duet_send_time(12, 5, 1);  duet_send_time(8, 38, 1);
     return 0;
@@ -58,8 +61,15 @@ def expected():
         E.beacon()[0],
         E.beacon()[4],
     ]
-    for title, album, artist, trk, tot in (("Ты не", "Single", "Chernikovskaya Hata", 148, 2252),
-                                           ("Butterfly", "", "Crazy Town", 1, 1)):
+    tracks = (("Ты не", "Single", "Chernikovskaya Hata", 148, 2252),
+              ("Butterfly", "", "Crazy Town", 1, 1))
+    # default: duet_send.py --seq minimal (boundary status, then the three fields)
+    for title, album, artist, trk, tot in tracks:
+        k = dict(track=trk, total=tot, show_count=True, percent=1)
+        out += [E.ipod_status(0, boundary=True, **k), E.ipod_nowplaying(E.IPOD_TITLE, title),
+                E.ipod_nowplaying(E.IPOD_ALBUM, album), E.ipod_nowplaying(E.IPOD_ARTIST, artist)]
+    # fallback: the head unit's full sequence
+    for title, album, artist, trk, tot in tracks:
         k = dict(track=trk, total=tot, show_count=True, percent=1)
         out += [E.ipod_status(0, boundary=True, **k), E.ipod_status(0, boundary=True, **k)]
         out += [E.ipod_nowplaying(f) for f in (E.IPOD_TITLE, E.IPOD_ALBUM, E.IPOD_ARTIST)]
