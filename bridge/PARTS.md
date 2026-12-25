@@ -32,6 +32,8 @@ HV3-4 unconnected.
 
 ### Bench version (no buck converter, iMID on a bench supply)
 
+![Bench wiring diagram](wiring-bench.svg)
+
 | From | To | Carries |
 |---|---|---|
 | bench PSU + (~12 V) | iMID A16 `+B_BACK_UP` and A30 `DUET_CONT` | 12 V |

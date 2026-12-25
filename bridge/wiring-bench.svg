@@ -1,0 +1,146 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 640" width="1040" height="640" font-family="Helvetica, Arial, sans-serif" role="img" aria-label="Bench wiring: bench PSU +12 V feeds iMID A30 DUET_CONT and A16 +B_BACK_UP; laptop USB powers the ESP32; ESP32 5V/VIN feeds SparkFun HV and 3V3 feeds LV; GPIO17 goes to LV1 and HV1 drives iMID A29; optionally iMID A13 feeds HV2 and LV2 feeds GPIO16; a 330 ohm resistor touched across A7 and A23 acts as the DISPLAY button; ESP32, SparkFun and iMID A10 grounds all join PSU minus.">
+  <rect x="0" y="0" width="1040" height="640" fill="#ffffff"/>
+  <text x="520" y="26" text-anchor="middle" font-size="18" font-weight="bold" fill="#111">CR-V DUET bridge: bench wiring (no buck, no car)</text>
+
+  <!-- ===== wires (drawn first, boxes on top) ===== -->
+  <!-- 12 V from the PSU: -> iMID A30 DUET_CONT and A16 +B_BACK_UP -->
+  <g stroke="#d62728" stroke-width="4" fill="none">
+    <line x1="180" y1="80" x2="860" y2="80"/>
+    <polyline points="830,80 830,110 860,110"/>
+  </g>
+  <circle cx="830" cy="80" r="6" fill="#d62728"/>
+  <text x="520" y="70" text-anchor="middle" font-size="13" fill="#d62728" font-weight="bold">+12 V from the bench PSU</text>
+
+  <!-- 330 ohm "DISPLAY button": iMID A7 TFT_INFO to A23 REMOTE_SW_GND, touched briefly -->
+  <g stroke="#555" stroke-width="2.5" fill="none">
+    <polyline points="860,140 800,140 800,146"/>
+    <polyline points="800,166 800,170 860,170"/>
+  </g>
+  <rect x="792" y="146" width="16" height="20" fill="#fff" stroke="#555" stroke-width="2"/>
+  <text x="785" y="152" text-anchor="end" font-size="11" font-weight="bold" fill="#333">330 Ω, touch briefly</text>
+  <text x="785" y="166" text-anchor="end" font-size="10" fill="#555">= steering-wheel DISPLAY button</text>
+
+  <!-- USB from the laptop -> ESP32 -->
+  <line x1="380" y1="360" x2="420" y2="360" stroke="#888" stroke-width="6"/>
+
+  <!-- 5 V (USB, from the ESP32's 5V/VIN pin) -> SparkFun HV -->
+  <polyline points="580,300 600,300 600,215 820,215 820,300 790,300" stroke="#e67e00" stroke-width="4" fill="none"/>
+  <text x="710" y="207" text-anchor="middle" font-size="13" fill="#e67e00" font-weight="bold">5 V (USB, via the ESP32)</text>
+
+  <!-- 3.3 V: ESP32 3V3 -> SparkFun LV -->
+  <line x1="580" y1="340" x2="650" y2="340" stroke="#7b3fbf" stroke-width="4"/>
+
+  <!-- Data to the iMID: GPIO17 -> LV1, HV1 -> A29 -->
+  <line x1="580" y1="380" x2="650" y2="380" stroke="#1f6fd1" stroke-width="4"/>
+  <line x1="790" y1="380" x2="860" y2="380" stroke="#1f6fd1" stroke-width="4"/>
+  <text x="825" y="372" text-anchor="middle" font-size="11" fill="#1f6fd1">5 V data</text>
+
+  <!-- Replies (optional): A13 -> HV2, LV2 -> GPIO16 -->
+  <line x1="580" y1="420" x2="650" y2="420" stroke="#1a9e77" stroke-width="4"/>
+  <line x1="790" y1="420" x2="860" y2="420" stroke="#1a9e77" stroke-width="4"/>
+  <text x="825" y="412" text-anchor="middle" font-size="11" fill="#1a9e77">5 V reply</text>
+
+  <!-- Ground: PSU minus is the one shared ground -->
+  <g stroke="#222" stroke-width="4" fill="none">
+    <line x1="105" y1="125" x2="105" y2="540"/>
+    <line x1="580" y1="460" x2="650" y2="460"/>
+    <line x1="500" y1="500" x2="500" y2="540"/>
+    <line x1="940" y1="500" x2="940" y2="540"/>
+    <line x1="105" y1="540" x2="940" y2="540"/>
+  </g>
+  <circle cx="500" cy="540" r="6" fill="#222"/>
+  <circle cx="940" cy="540" r="6" fill="#222"/>
+  <text x="720" y="532" text-anchor="middle" font-size="13" fill="#222" font-weight="bold">one shared ground (PSU −)</text>
+
+  <!-- ===== boxes ===== -->
+  <!-- Bench PSU -->
+  <rect x="30" y="55" width="150" height="70" rx="6" fill="#fdecec" stroke="#d62728" stroke-width="2"/>
+  <text x="95" y="82" text-anchor="middle" font-size="14" font-weight="bold" fill="#111">Bench PSU</text>
+  <text x="95" y="100" text-anchor="middle" font-size="11" fill="#444">~12 V</text>
+  <text x="172" y="76" text-anchor="end" font-size="12" font-weight="bold" fill="#d62728">+</text>
+  <text x="113" y="120" font-size="12" font-weight="bold" fill="#222">−</text>
+  <g fill="#111"><circle cx="180" cy="80" r="4"/><circle cx="105" cy="125" r="4"/></g>
+
+  <!-- Laptop -->
+  <rect x="230" y="330" width="150" height="60" rx="6" fill="#f2f2f2" stroke="#666" stroke-width="2"/>
+  <text x="305" y="355" text-anchor="middle" font-size="14" font-weight="bold" fill="#111">Laptop</text>
+  <text x="305" y="373" text-anchor="middle" font-size="11" fill="#444">USB: power + serial log</text>
+
+  <!-- ESP32 -->
+  <rect x="420" y="270" width="160" height="230" rx="6" fill="#eef3fb" stroke="#1f3f6f" stroke-width="2"/>
+  <text x="462" y="315" text-anchor="middle" font-size="15" font-weight="bold" fill="#111">ESP32</text>
+  <text x="462" y="332" text-anchor="middle" font-size="11" fill="#444">DevKit V1</text>
+  <text x="428" y="364" font-size="10" fill="#666">USB</text>
+  <g font-size="12" fill="#111" text-anchor="end">
+    <text x="572" y="304">5V / VIN</text>
+    <text x="572" y="344">3V3</text>
+    <text x="572" y="384">GPIO17</text>
+    <text x="572" y="424">GPIO16</text>
+    <text x="572" y="464">GND</text>
+  </g>
+  <text x="508" y="496" font-size="10" fill="#222">GND</text>
+  <g fill="#111">
+    <circle cx="580" cy="300" r="4"/><circle cx="580" cy="340" r="4"/>
+    <circle cx="580" cy="380" r="4"/><circle cx="580" cy="420" r="4"/>
+    <circle cx="580" cy="460" r="4"/><circle cx="500" cy="500" r="4"/>
+    <circle cx="420" cy="360" r="4"/>
+  </g>
+
+  <!-- SparkFun converter -->
+  <rect x="650" y="270" width="140" height="210" rx="6" fill="#fdf0f6" stroke="#b0306a" stroke-width="2"/>
+  <text x="720" y="250" text-anchor="middle" font-size="13" font-weight="bold" fill="#111">SparkFun level converter</text>
+  <text x="720" y="264" text-anchor="middle" font-size="10" fill="#444">BOB-12009</text>
+  <line x1="720" y1="280" x2="720" y2="472" stroke="#b0306a" stroke-width="1" stroke-dasharray="4 3"/>
+  <g font-size="12" fill="#111">
+    <text x="658" y="344">LV</text>
+    <text x="658" y="384">LV1</text>
+    <text x="658" y="424">LV2</text>
+    <text x="658" y="464">GND</text>
+    <text x="782" y="304" text-anchor="end">HV</text>
+    <text x="782" y="384" text-anchor="end">HV1</text>
+    <text x="782" y="424" text-anchor="end">HV2</text>
+  </g>
+  <text x="685" y="296" text-anchor="middle" font-size="9" fill="#444">3.3 V side</text>
+  <text x="755" y="330" text-anchor="middle" font-size="9" fill="#444">5 V side</text>
+  <g fill="#111">
+    <circle cx="650" cy="340" r="4"/><circle cx="650" cy="380" r="4"/><circle cx="650" cy="420" r="4"/>
+    <circle cx="650" cy="460" r="4"/>
+    <circle cx="790" cy="300" r="4"/><circle cx="790" cy="380" r="4"/><circle cx="790" cy="420" r="4"/>
+  </g>
+  <text x="720" y="498" text-anchor="middle" font-size="10" fill="#444">LV3–4, HV3–4, 2nd GND: unused</text>
+
+  <!-- iMID connector -->
+  <rect x="860" y="55" width="160" height="445" rx="6" fill="#f2f2f2" stroke="#111" stroke-width="2"/>
+  <text x="940" y="250" text-anchor="middle" font-size="15" font-weight="bold" fill="#111">iMID</text>
+  <text x="940" y="268" text-anchor="middle" font-size="11" fill="#444">32-pin connector A</text>
+  <g fill="#111">
+    <circle cx="860" cy="80" r="4"/><circle cx="860" cy="110" r="4"/>
+    <circle cx="860" cy="140" r="4"/><circle cx="860" cy="170" r="4"/>
+    <circle cx="860" cy="380" r="4"/><circle cx="860" cy="420" r="4"/>
+    <circle cx="940" cy="500" r="4"/>
+  </g>
+  <g font-size="11" fill="#111">
+    <text x="868" y="84"><tspan font-weight="bold">A30</tspan> DUET_CONT</text>
+    <text x="868" y="114"><tspan font-weight="bold">A16</tspan> +B_BACK_UP</text>
+    <text x="868" y="144"><tspan font-weight="bold">A7</tspan> TFT_INFO</text>
+    <text x="868" y="174"><tspan font-weight="bold">A23</tspan> REMOTE_SW_GND</text>
+  </g>
+  <text x="870" y="378" font-size="12" font-weight="bold" fill="#111">A29</text>
+  <text x="870" y="393" font-size="10" fill="#444">DUET_TX</text>
+  <text x="870" y="418" font-size="12" font-weight="bold" fill="#111">A13</text>
+  <text x="870" y="433" font-size="10" fill="#444">DUET_RX, optional</text>
+  <text x="948" y="492" font-size="11" fill="#111"><tspan font-weight="bold">A10</tspan> GND</text>
+
+  <!-- ===== legend ===== -->
+  <g font-size="12" fill="#111">
+    <line x1="30" y1="590" x2="60" y2="590" stroke="#d62728" stroke-width="4"/><text x="68" y="594">12 V</text>
+    <line x1="120" y1="590" x2="150" y2="590" stroke="#e67e00" stroke-width="4"/><text x="158" y="594">5 V</text>
+    <line x1="205" y1="590" x2="235" y2="590" stroke="#7b3fbf" stroke-width="4"/><text x="243" y="594">3.3 V</text>
+    <line x1="300" y1="590" x2="330" y2="590" stroke="#1f6fd1" stroke-width="4"/><text x="338" y="594">DUET data</text>
+    <line x1="430" y1="590" x2="460" y2="590" stroke="#1a9e77" stroke-width="4"/><text x="468" y="594">iMID replies (optional)</text>
+    <line x1="625" y1="590" x2="655" y2="590" stroke="#222" stroke-width="4"/><text x="663" y="594">ground</text>
+    <line x1="725" y1="590" x2="755" y2="590" stroke="#888" stroke-width="6"/><text x="763" y="594">USB cable</text>
+    <circle cx="855" cy="590" r="5"/><text x="867" y="594">wires joined</text>
+  </g>
+  <text x="520" y="624" text-anchor="middle" font-size="11" fill="#444">Unplug any USB-TTL adapter from A29 / A13 first: two transmitters must never share the line.</text>
+</svg>
