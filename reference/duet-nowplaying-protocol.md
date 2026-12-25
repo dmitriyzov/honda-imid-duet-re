@@ -1339,9 +1339,13 @@ video frame of error.
   restart, displayed. The one first track that failed, earlier that day, is unexplained.
 
 **Bridge consequence.** On a skip, send the boundary status first and the title as soon as it is
-known. The explicit blanks and the 480 ms pause can be dropped.
-- **OPEN:** whether the blank holds while the title arrives seconds later. The phone may answer as
-  late as the stock HU's 3.3 s.
+known, then album and artist whenever they arrive. The explicit blanks and the 480 ms pause can
+be dropped.
+- **The blank holds, and the fields fill one at a time (MEASURED, same session).** Using `minimal`
+  at `:speed 0.002`, the boundary status was followed by 2.5 s of nothing, then the title, then
+  2.5 s later the album, then 2.5 s later the artist. The screen stayed blank for the whole first
+  wait, and no old text came back. Each field then appeared under the one before it without the
+  screen blinking or redrawing. So the bridge can send each field as soon as the phone reports it.
 - **OPEN:** whether this holds on the car. It is one bench session on one iMID.
 
 **Host quirk (macOS + FT232R).** After the serial port is closed it often cannot be reopened.
