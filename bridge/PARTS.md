@@ -25,7 +25,27 @@ Every connection, wire by wire:
 | buck GND, ESP32 GND | bare chassis (ring terminal) | ground |
 
 Pin names are as printed on the SparkFun BOB-12009 (schematic `Logic_Level_Bidirectional.pdf`,
-rev V01). Leave LV2-4 and HV2-4 unconnected.
+rev V01). Channel 2 (LV2/HV2) may carry the optional `DUET_RX` line (see below). Leave LV3-4 and
+HV3-4 unconnected.
+
+### Bench version (no buck converter, iMID on a bench supply)
+
+| From | To | Carries |
+|---|---|---|
+| bench PSU + (~12 V) | iMID A16 `+B_BACK_UP` and A30 `DUET_CONT` | 12 V |
+| bench PSU − | iMID A10 `GND` | ground |
+| laptop USB | ESP32 USB socket | 5 V power + serial log |
+| ESP32 5V / VIN pin (USB 5 V) | SparkFun HV | 5 V |
+| ESP32 3V3 | SparkFun LV | 3.3 V |
+| ESP32 GND | SparkFun GND, **and** iMID A10 `GND` / PSU − | the one shared ground |
+| ESP32 GPIO17 | SparkFun LV1 | data, 3.3 V |
+| SparkFun HV1 | iMID A29 `DUET_TX` | data, 5 V |
+| *optional:* iMID A13 `DUET_RX` | SparkFun HV2 | iMID replies, 5 V |
+| *optional:* SparkFun LV2 | ESP32 GPIO16 | iMID replies, 3.3 V |
+
+To reach the iMID's music screen on the bench, touch a 330 Ω resistor briefly between A7
+`TFT_INFO` and A23 `REMOTE_SW_GND`. This stands in for the steering-wheel DISPLAY button. Unplug
+any USB-TTL adapter from A29/A13 first, so that two transmitters never share the line.
 
 ## Parts
 
@@ -74,9 +94,18 @@ What would overturn the plan: the iMID input loading the line enough that HV1 id
 (push-pull 5 V output, a DIP chip plus a 0.1 µF capacitor): tie unused inputs 5/9/12 to GND and
 OE 4/10/13 to 5 V.
 
-**Not needed:** anything on `DUET_RX` (A13). Reception is optional and that line can sit at
-8.2 V, so leave it unconnected. If you ever connect it, it needs a 5 V → 3.3 V divider and a
-clamp. No SN65HVD230 / CAN parts (clock is from the phone).
+**Optional:** `DUET_RX` (A13). The bridge works without it: the iMID does not need to be heard,
+and the Metra HDCC never listens. Connected, it only lets the log count the iMID's ACKs.
+- **The safe way to connect it is SparkFun channel 2.** Wire A13 to HV2 and LV2 to GPIO16. That
+  channel is the divider and clamp this line needs: if HV2 is pulled above 5 V, the BSS138 turns
+  off (its gate is tied to LV), and LV2 stays at 3.3 V on its own pull-up. INFERRED from the
+  schematic.
+- **Worst case:** about 0.3 mA leaks back into the 5 V rail through the HV-side 10 kΩ.
+- The **8.2 V** once seen on this line was measured with the adapter's ground floating, not
+  with a good shared ground.
+- **Never wire A13 straight to a GPIO.**
+
+No SN65HVD230 / CAN parts are needed (the clock comes from the phone).
 
 ## Open before install
 

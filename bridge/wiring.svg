@@ -87,7 +87,7 @@
   <!-- SparkFun converter -->
   <rect x="650" y="270" width="140" height="170" rx="6" fill="#fdf0f6" stroke="#b0306a" stroke-width="2"/>
   <text x="720" y="250" text-anchor="middle" font-size="13" font-weight="bold" fill="#111">SparkFun level converter</text>
-  <text x="720" y="264" text-anchor="middle" font-size="10" fill="#444">BOB-12009 (channel 1 only)</text>
+  <text x="720" y="264" text-anchor="middle" font-size="10" fill="#444">BOB-12009 (channel 1; channel 2 optional)</text>
   <line x1="720" y1="280" x2="720" y2="432" stroke="#b0306a" stroke-width="1" stroke-dasharray="4 3"/>
   <g font-size="12" fill="#111">
     <text x="658" y="344">LV</text>
@@ -102,8 +102,8 @@
     <circle cx="650" cy="340" r="4"/><circle cx="650" cy="380" r="4"/><circle cx="650" cy="420" r="4"/>
     <circle cx="790" cy="300" r="4"/><circle cx="790" cy="380" r="4"/>
   </g>
-  <text x="720" y="458" text-anchor="middle" font-size="10" fill="#444">LV2–4, HV2–4, 2nd GND:</text>
-  <text x="720" y="471" text-anchor="middle" font-size="10" fill="#444">leave unconnected</text>
+  <text x="720" y="458" text-anchor="middle" font-size="10" fill="#444">LV2/HV2: optional DUET_RX</text>
+  <text x="720" y="471" text-anchor="middle" font-size="10" fill="#444">LV3–4, HV3–4, 2nd GND: unused</text>
 
   <!-- iMID connector -->
   <rect x="860" y="55" width="160" height="360" rx="6" fill="#f2f2f2" stroke="#111" stroke-width="2"/>
@@ -116,8 +116,9 @@
   <text x="870" y="93" font-size="10" fill="#444">DUET_CONT (radio B14)</text>
   <text x="870" y="378" font-size="12" font-weight="bold" fill="#111">A29</text>
   <text x="870" y="393" font-size="10" fill="#444">DUET_TX (radio B5)</text>
-  <text x="940" y="300" text-anchor="middle" font-size="10" fill="#444">A13 DUET_RX: leave</text>
-  <text x="940" y="313" text-anchor="middle" font-size="10" fill="#444">unconnected</text>
+  <text x="940" y="290" text-anchor="middle" font-size="10" fill="#444">A13 DUET_RX: optional,</text>
+  <text x="940" y="303" text-anchor="middle" font-size="10" fill="#444">via SparkFun HV2 → LV2</text>
+  <text x="940" y="316" text-anchor="middle" font-size="10" fill="#444">→ ESP32 GPIO16</text>
 
   <!-- ===== legend ===== -->
   <g font-size="12" fill="#111">
