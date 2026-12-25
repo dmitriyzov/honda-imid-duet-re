@@ -14,11 +14,10 @@ artwork tile on the iMID in touchscreen cars, where the iMID has no USB port and
 so there it must arrive over GA-Net or B_CAN. DUET and B_CAN are both eliminated by test as of
 2026-12-04; see [../reference/ga-net.md](../reference/ga-net.md).
 
-**Copy the head unit's track-change behaviour.** On every skip the real head unit sets the
-"changing" flag (byte 28 = `0x81` in the status message), blanks all three text fields, and only
-**~3.3 s later** sends the real title, album and artist. The iMID has no staleness logic at all,
-so a bridge that writes the new title directly will leave the previous song on screen for a beat
-on every skip. Measured sequence in
+**Track changes: one boundary status, then the text (bench-measured 2026-12-25).** The stock
+head unit blanks all three fields and sends the new text ~3.3 s later. That is not needed: the
+boundary status ("changing" flag) alone blanks the iMID, the blank holds until text arrives, and
+each field appears as soon as it is sent. See "Fast skip" below and
 [../reference/duet-nowplaying-protocol.md](../reference/duet-nowplaying-protocol.md).
 
 The **metadata source is the iPhone itself**, read over Bluetooth LE (Apple Media Service);
@@ -32,8 +31,8 @@ clock (`0x16F97D54`), not text. Both are documented as dead ends for text, not a
 
 - [`esp32-duet-tx/esp32-duet-tx.ino`](esp32-duet-tx/esp32-duet-tx.ino) — **the bridge**
   for the permanent in-car install: iPhone now-playing over Bluetooth LE ([`ams.h`](esp32-duet-tx/ams.h))
-  -> iPod-family DUET ([`duet_tx.h`](esp32-duet-tx/duet_tx.h)). Waits 400 ms for the phone's
-  fields to settle, sends the head unit's track-change sequence, then a status frame each
+  -> iPod-family DUET ([`duet_tx.h`](esp32-duet-tx/duet_tx.h)). Waits 80 ms for the phone's
+  fields to settle, sends the minimal track-change sequence (~0.2 s), then a status frame each
   second (counter from the phone's queue position, progress bar from elapsed/duration), and
   falls back to the idle keep-alive 15 s after the phone disappears. Serial `t Title|Album|Artist`
   shows a fake track for bench tests. Logic run against the phone 2026-12-17; **not yet run
@@ -41,7 +40,7 @@ clock (`0x16F97D54`), not text. Both are documented as dead ends for text, not a
 - [`esp32-duet-tx/duet_tx.h`](esp32-duet-tx/duet_tx.h) — portable C99 frame builder, iPod and
   disc families. Checked byte-for-byte against the Python encoder (itself checked against
   captured head-unit frames) by [`../tools/duet/check_duet_tx_h.py`](../tools/duet/check_duet_tx_h.py):
-  30 frames incl. Cyrillic, emoji and the full track-change sequence.
+  43 frames incl. Cyrillic, emoji, the minimal track change and the full fallback.
 - [`../tools/duet/duet_send.py`](../tools/duet/duet_send.py) — **run this first.** It drives
   the line from a laptop through a plain USB-TTL serial adapter, so no microcontroller is
   needed. `--mode play` drives now-playing; `--mode hdcc` is a byte-exact HDCC replica used to

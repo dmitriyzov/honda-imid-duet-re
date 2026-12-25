@@ -7,9 +7,9 @@
 //
 // Behaviour:
 //   * Track change: waits SETTLE_MS after the last title/album/artist update (the phone sends
-//     a song's fields within ~30 ms, album last), then sends the head unit's full iPod
-//     track-change sequence (~1 s), one frame per loop() pass. A newer skip abandons it and
-//     starts over at once. The iMID ignores text that does not arrive inside that sequence.
+//     a song's fields within ~30 ms, album last), then sends the minimal iPod track change
+//     (boundary status + the three fields, ~0.2 s; duet_tx.h), one frame per loop() pass. A newer
+//     skip abandons it and starts over at once. The boundary status is what blanks the screen.
 //   * While a track is showing: one status frame per second (elapsed, counter, progress bar).
 //     Paused = the bar stops. Counter = the phone's queue position when the app gives one,
 //     else "1 of 1"; no duration = full bar ("unknown"), per the owner's display policy.
