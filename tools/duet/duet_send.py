@@ -184,6 +184,9 @@ At the duet> prompt:
   <Enter>              resend the last track (announces it as a track change again)
   .                    clear all three fields
   ?                    this help
+  :seq NAME            switch the iPod track-change sequence (full, nopause, short,
+                       minimal, textonly) without restarting
+  :speed X             divide every pause in the sequence by X (1.0 = as captured)
   Ctrl-C               quit
 
 Watch the counter after each send:
@@ -621,6 +624,21 @@ def main():
                     break
                 if line == "?":
                     print(PROMPT_HELP); continue
+                # Runtime switches, so a test series needs no restart. On macOS an FT232R
+                # port often cannot be reopened after a close without a USB replug.
+                if line.startswith(":seq"):
+                    name = line[4:].strip()
+                    if name in SEQS and state.get('family') == 'ipod':
+                        state['seq'] = name; print("  seq = %s" % name)
+                    else:
+                        print("  :seq wants one of %s (iPod family only)" % ", ".join(SEQS))
+                    continue
+                if line.startswith(":speed"):
+                    try:
+                        state['speed'] = float(line[6:]); print("  speed = x%.2f" % state['speed'])
+                    except ValueError:
+                        print("  :speed wants a number, e.g. :speed 1.5")
+                    continue
                 if line == ".":
                     last = ("", "", "")
                 elif line:
