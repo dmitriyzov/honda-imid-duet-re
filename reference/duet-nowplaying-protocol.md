@@ -1298,6 +1298,57 @@ phone never answered.
 **The bridge should copy this**: set the changing flag, blank all three fields, then fill. Writing
 the new title directly leaves the old song on screen for a beat on every skip.
 
+> **Corrected by the 2026-12-25 bench test below.** The explicit blank messages are **not
+> needed**. The boundary status message alone clears all three fields.
+
+## Fast-skip sequences on the desk bench — **Measured 2026-12-25**
+
+**Setup.** The iMID was powered alone on a bench supply:
+- `+B_BACK_UP` (A16) and `DUET_CONT` (A30) to +12 V; `GND` to the supply's minus.
+- FT232R TX to `DUET_TX` (A29) and RX to `DUET_RX` (A13).
+- **No B_CAN, no GA-Net, no head unit.** The clock, the iPod status bar ("iPod: 1 of 1") and track
+  text all rendered.
+
+**Reaching the music screen on the bench.** Touch a **330 Ω** resistor briefly between `TFT_INFO`
+(A7) and `REMOTE_SW_GND` (A23). This does the job of the steering-wheel DISPLAY button. `TFT_INFO`
+idles at 3 V. 1 kΩ and 2 kΩ do nothing. The other buttons on that switch line have not been mapped.
+
+**Method.** `duet_send.py` ran with `--seq` switched at runtime (`:seq NAME`). Each burst was five
+tracks sent back to back. The owner filmed the screen with a phone, so the timings carry about one
+video frame of error.
+
+| `--seq` | messages per track | time per track | screen blank → new title | every title shown |
+|---|---|---|---|---|
+| `full` (stock HU, 480 ms pause) | 10 | ≈1.0 s | — | yes, "no lag" |
+| `nopause` | 10 | 0.87 s | 0.56–0.63 s | yes |
+| `short` | 8 | 0.38–0.41 s | 0.20–0.28 s | yes |
+| `minimal` (boundary status + text) | 4 | 0.17–0.21 s | **0.03–0.07 s** | yes |
+
+**Findings, all MEASURED:**
+- **The iMID adds no visible lag.** Each field appears when its message arrives, in the order
+  sent: title, then album, then artist. The gaps match the transmit time, about 45 ms per 71-byte
+  text message at 19,200 8E1, plus the pauses. The iMID never fell behind, and it never mixed two
+  tracks on screen.
+- **The screen clears on the boundary status message.** That is the first message of a track
+  change, and the clearing happens before any blank text message is sent. In the `minimal` run,
+  "Min 3" was sent with an empty album and artist. It showed its title alone, with nothing left
+  over from "Min 2". So the iMID does have invalidation, triggered by the boundary status.
+- **Fields fade in over about 60–80 ms.** In the `short` burst the artist never appeared on the
+  first three tracks. The next track's clear arrived during the fade, so this is cosmetic.
+- **The first track after the sender starts usually renders.** "Warmup", sent straight after a
+  restart, displayed. The one first track that failed, earlier that day, is unexplained.
+
+**Bridge consequence.** On a skip, send the boundary status first and the title as soon as it is
+known. The explicit blanks and the 480 ms pause can be dropped.
+- **OPEN:** whether the blank holds while the title arrives seconds later. The phone may answer as
+  late as the stock HU's 3.3 s.
+- **OPEN:** whether this holds on the car. It is one bench session on one iMID.
+
+**Host quirk (macOS + FT232R).** After the serial port is closed it often cannot be reopened.
+`tcsetattr` fails with `EINVAL` until the USB adapter is replugged. Keep one sender running and
+feed it lines, for example `tail -f cmds.txt | python3 -u duet_send.py ...`. The `:seq` and
+`:speed` prompt commands exist for this.
+
 ### No artwork anywhere in it
 
 Both captures were walked byte by byte with every byte marked for frame membership. **Zero bytes
