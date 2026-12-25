@@ -23,6 +23,8 @@ Every connection, wire by wire:
 | SparkFun HV1 | iMID A29 / radio B5 (`DUET_TX`) | data, 5 V |
 | ESP32 GND | SparkFun GND (either one; they are joined) | ground |
 | buck GND, ESP32 GND | bare chassis (ring terminal) | ground |
+| *optional:* iMID A13 / radio B4 (`DUET_RX`) | SparkFun HV2 | iMID replies, 5 V |
+| *optional:* SparkFun LV2 | ESP32 GPIO16 | iMID replies, 3.3 V |
 
 Pin names are as printed on the SparkFun BOB-12009 (schematic `Logic_Level_Bidirectional.pdf`,
 rev V01). Channel 2 (LV2/HV2) may carry the optional `DUET_RX` line (see below). Leave LV3-4 and
