@@ -384,7 +384,7 @@ What remains:
   somehow. Harmless — the bridge sets the clock instead.
 - **No numeric elapsed time** appears in iPod mode. The progress bar may simply replace it;
   not proven either way.
-- **Fast skipping** — see "Fast-skip car test" above; the track-change sequence is too long.
+- **Fast skipping** — fixed on the bench (minimal sequence, see "Fast skip" above); confirm in the car.
 - **The phone's clock on the iMID** — sent like the proven 7:11 test, not yet seen on the iMID.
   Whether the clock tick is accepted while a track is showing is untested; the bridge only
   sends it in idle groups, as the stock radio does.
