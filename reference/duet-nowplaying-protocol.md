@@ -1112,6 +1112,8 @@ Every field below was established by driving that byte on the car and watching t
 | 25–27 | `50 51 52`, the field codes this source offers |
 | **30** | bit `0x40` shows the "*n* of *m*" count. Clear, and the iMID shows "Push SELECT for Song List" instead. The captured template has `0x1e`, i.e. the count hidden |
 | **31** | progress bar, **BCD percent, 1–99** |
+| **17** | **play-mode icons** (bench bit sweep 2026-12-25, set one bit at a time): `0x01` = **repeat one** (repeat icon with "1"), `0x10` = **shuffle**, `0x20` = **shuffle albums** (shuffle + disc icon). Bits `0x02`/`0x04`/`0x08`/`0x40`/`0x80` not yet read; repeat-all is likely among them |
+| 3 | bit `0x04` switches the screen to **"AUX extension"**, so this byte is another source/mode selector. Other bits not yet read |
 
 ⚠ **Two traps in byte 31**, both found on the car:
 - **It is BCD, not a 0–255 scale.** Feeding it binary makes the bar run to the end and jump
