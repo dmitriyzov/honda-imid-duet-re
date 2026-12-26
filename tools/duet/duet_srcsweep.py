@@ -19,9 +19,26 @@ Nothing else is sent (no text, no keep-alive), so whatever appears comes from by
   python3 duet_srcsweep.py --port /dev/cu.usbserial-XXXX --tmpl disc --from 0 --to 0x1f
   python3 duet_srcsweep.py --dry-run --tmpl ipod --from 0 --to 3
 
+INTERACTIVE (-i): step through the list yourself instead of on a timer. Works with --bits or
+with the source sweep:
+  python3 duet_srcsweep.py --port /dev/cu.usbserial-XXXX --bits -i
+  python3 duet_srcsweep.py --port /dev/cu.usbserial-XXXX --tmpl ipod -i
+Keys:
+  Up / Down      next / previous step (sent at once)
+  Right / Left   10 steps forward / back
+  Enter          send the current step again, once more (for "does repeating it do anything?")
+  space          toggle between the current step and the unmodified base frame (bits mode)
+  k              keep-alive on/off: resend the current frame every second, as a head unit
+                 does (default on). Turn it off to send only on keypresses
+  g              go to a step: type its number, then Enter
+  h              this help        q / Ctrl-C   quit
+Each line shows the step, what changed, how many bytes the iMID sent back since the last
+line, and (with -v) the frame in hex. The port stays open the whole time, which also avoids
+the FT232R "reopen fails until replug" problem on macOS.
+
 Run with plain python3 (not -I) so that pyserial is found.
 """
-import sys, os, time, argparse
+import sys, os, time, argparse, select
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import duet_encode as E
 
@@ -52,6 +69,103 @@ def frame(tmpl, value):
     return E.wrap(bytes(p))
 
 
+KEYS_HELP = ("keys: Up/Down step  Right/Left 10 steps  Enter resend  space base/step  "
+             "k keep-alive  g goto  h help  q quit")
+
+
+def read_key(fd, timeout):
+    """One keypress from a cbreak-mode tty: 'up', 'down', 'left', 'right', 'enter', a
+    character, or None on timeout."""
+    r, _, _ = select.select([fd], [], [], timeout)
+    if not r:
+        return None
+    c = os.read(fd, 1)
+    if c == b'\x1b':                       # escape sequence: ESC [ A..D (or ESC O A..D)
+        seq = b''
+        while len(seq) < 2 and select.select([fd], [], [], 0.05)[0]:
+            seq += os.read(fd, 1)
+        return {b'[A': 'up', b'[B': 'down', b'[C': 'right', b'[D': 'left',
+                b'OA': 'up', b'OB': 'down', b'OC': 'right', b'OD': 'left'}.get(seq, 'esc')
+    if c in (b'\r', b'\n'):
+        return 'enter'
+    if c == b'\x03':
+        return 'q'
+    return c.decode('latin-1')
+
+
+def interactive(items, put, preamble, verbose, keepalive=True):
+    """items: list of (label, frame, base_frame_or_None). put(frame) -> bytes received."""
+    import termios, tty
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    i, show_base, rx, sends = 0, False, 0, 0
+    goto = None
+    try:
+        tty.setcbreak(fd)
+        for f in preamble:
+            rx += put(f); time.sleep(0.01)
+        print(KEYS_HELP)
+
+        def current():
+            label, f, base = items[i]
+            if show_base and base is not None:
+                return "step %d BASE (unmodified)" % (i + 1), base
+            return "step %d: %s" % (i + 1, label), f
+
+        def send(why):
+            nonlocal rx, sends
+            label, f = current()
+            rx += put(f); sends += 1
+            print("%-8s %-40s  keep-alive %-3s  iMID bytes back: %d%s"
+                  % (why, label, "on" if keepalive else "off", rx,
+                     ("\n         " + f.hex(" ")) if verbose else ""), flush=True)
+            rx = 0
+
+        send("send")
+        last = time.monotonic()
+        while True:
+            k = read_key(fd, 0.1)
+            if goto is not None:                # collecting digits for 'g'
+                if k == 'enter':
+                    if goto.isdigit() and 1 <= int(goto) <= len(items):
+                        i, show_base = int(goto) - 1, False
+                        send("goto"); last = time.monotonic()
+                    else:
+                        print("no such step: %r (1..%d)" % (goto, len(items)))
+                    goto = None
+                elif isinstance(k, str) and len(k) == 1 and k.isdigit():
+                    goto += k; print(k, end="", flush=True)
+                elif k in ('esc', 'q'):
+                    goto = None; print(" (cancelled)")
+                continue
+            if k == 'q':
+                break
+            elif k in ('up', 'down', 'right', 'left'):
+                d = {'up': 1, 'down': -1, 'right': 10, 'left': -10}[k]
+                i = max(0, min(len(items) - 1, i + d)); show_base = False
+                send("step"); last = time.monotonic()
+            elif k == 'enter':
+                send("resend"); last = time.monotonic()
+            elif k == ' ':
+                show_base = not show_base
+                send("toggle"); last = time.monotonic()
+            elif k == 'k':
+                keepalive = not keepalive
+                print("keep-alive", "on" if keepalive else "off")
+            elif k == 'g':
+                goto = ""; print("go to step (1..%d), then Enter: " % len(items), end="", flush=True)
+            elif k in ('h', '?'):
+                print(KEYS_HELP)
+            if keepalive and time.monotonic() - last >= 1.0:
+                label, f = current()
+                rx += put(f); last = time.monotonic()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+    print("quit (%d sends)" % sends)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Sweep the iMID's source byte (op 0x30 byte 2).")
     ap.add_argument("--port")
@@ -64,6 +178,11 @@ def main():
                     help="instead of the source sweep: put a fake iPod track up, then flip one "
                          "bit of the iPod status per step (%d steps); the track counter shows "
                          "the step number" % len(BIT_STEPS))
+    ap.add_argument("-i", "--interactive", action="store_true",
+                    help="step with the arrow keys instead of a timer (see the keys above)")
+    ap.add_argument("-v", "--verbose", action="store_true", help="interactive: print each frame")
+    ap.add_argument("--no-keepalive", action="store_true",
+                    help="interactive: start with keep-alive off (send only on keypresses)")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
 
@@ -74,9 +193,29 @@ def main():
 
     def put(f):
         if a.dry_run:
-            print("          " + f.hex(" "))
+            if not a.interactive:
+                print("          " + f.hex(" "))
+            return 0
+        ser.write(f); ser.flush()
+        return len(ser.read(256))
+
+    if a.interactive:
+        if a.bits:
+            items =[("byte %2d ^= 0x%02x" % (byte, mask), bit_frame(n, byte, mask),
+                      E.wrap(E.ipod_status(track=n, total=99, percent=50, show_count=True)))
+                     for n, (byte, mask) in enumerate(BIT_STEPS, 1)]
+            pre = [E.wrap(E.ipod_status(track=0, total=99, percent=50, show_count=True,
+                                        boundary=True))]
+            pre += [E.wrap(E.ipod_nowplaying(fld, txt)) for fld, txt in
+                    ((E.IPOD_TITLE, "Bit sweep"), (E.IPOD_ALBUM, "Shuffle/Repeat hunt"),
+                     (E.IPOD_ARTIST, "DUET"))]
         else:
-            ser.write(f); ser.flush(); ser.read(256)
+            tmpls = ("disc", "ipod") if a.tmpl == "both" else (a.tmpl,)
+            items = [("%s byte2 = 0x%02x" % (tm, v), frame(tm, v), None)
+                     for tm in tmpls for v in range(a.lo, a.hi + 1)]
+            pre = []
+        interactive(items, put, pre, a.verbose, keepalive=not a.no_keepalive)
+        return
 
     if a.bits:
         print("bit sweep: %d steps, %.1f s each (~%.0f s total)"
