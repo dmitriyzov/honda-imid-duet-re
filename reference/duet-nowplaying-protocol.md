@@ -1115,11 +1115,11 @@ Every field below was established by driving that byte on the car and watching t
 | **17** | **play-mode icons** (bench bit sweep 2026-12-25, set one bit at a time): `0x01` = **repeat one** (repeat icon with "1"), `0x10` = **shuffle**, `0x20` = **shuffle albums** (shuffle + disc icon). Bits `0x02`/`0x04`/`0x08`/`0x40`/`0x80` not yet read; repeat-all is likely among them |
 | 3 | any of bits `0x04`–`0x80` switches the screen to **"Extension" with the AUX icon** (sweep steps 50–55). `0x01`/`0x02`: nothing reported. So this byte is another source/mode selector |
 | 27 | bit `0x40` **clears the album line** (step 14). Nothing reported for its other seven bits |
-| 4 | base `0x01`. From step 56 on (`0x00`, then `0x03`, `0x05`, …) all text fields were empty. **Not conclusive**: the sweep sends the text only once, at start-up, so a step that blanks it leaves every later step looking empty. Re-run 56–79 pressing `t` (resend text) at each step |
+| 4 | base `0x01`. Going straight to step 56 (`0x00`) keeps all three text fields, so bit `0x01` does **not** blank the text. In the first pass, the fields were empty from step 56 on because the screen had just come back from the "Extension"/AUX screen of steps 50–55. INFERRED: a source change drops the text, and the sweep sends text only at start-up. Steps 57–79 still need a pass with the text resent (`t`) |
 | 5 | bit `0x10` shows **"Loading..."** with the iPod icon (step 68): the "device is loading" state |
 | 6 | bit `0x80` shows the **volume indicator at 0**, a speaker icon with "—" (step 79). Reads as a mute or volume display. Whether other values of this byte draw a level is untested |
 
-Bit-sweep reading (2026-12-26, owner, bench, `duet_srcsweep.py --bits -i`): steps 1–127 flip one bit each of bytes 30, 27, 28, 29, 17, 18, 3, 4, 5, 6 and the `0xff` fillers 19, 20, 21, 8, 11, 14. Nothing was reported for any bit not listed in this table. Results from step 56 on were judged with the text already blank (see byte 4).
+Bit-sweep reading (2026-12-26, owner, bench, `duet_srcsweep.py --bits -i`): steps 1–127 flip one bit each of bytes 30, 27, 28, 29, 17, 18, 3, 4, 5, 6 and the `0xff` fillers 19, 20, 21, 8, 11, 14. Nothing was reported for any bit not listed in this table. Results from step 56 on were judged with the text already blank (see byte 4), so 68 and 79 were seen on an empty screen.
 
 ⚠ **Two traps in byte 31**, both found on the car:
 - **It is BCD, not a 0–255 scale.** Feeding it binary makes the bar run to the end and jump
