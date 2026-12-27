@@ -70,6 +70,8 @@ static volatile bool     linkUp = false;
 static volatile uint16_t conn = 0xFFFF;
 static bool subscribed = false;
 static NimBLERemoteCharacteristic* chAttr = nullptr;
+static NimBLERemoteCharacteristic* chUpd = nullptr;
+static void readTime();
 
 class ServerCB : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer*, NimBLEConnInfo& ci) override {
@@ -87,7 +89,10 @@ class ServerCB : public NimBLEServerCallbacks {
   }
 };
 
+static volatile uint32_t notifyCount = 0;     // raw Entity Update notifications received
+
 static void onUpdate(NimBLERemoteCharacteristic*, uint8_t* d, size_t n, bool) {
+  notifyCount++;
   if (n < 3) return;
   Update* u = new Update{ d[0], d[1], d[2], std::string((const char*)d + 3, n - 3), millis() };
   if (xQueueSend(queue, &u, 0) != pdTRUE) delete u;
@@ -96,11 +101,19 @@ static void onUpdate(NimBLERemoteCharacteristic*, uint8_t* d, size_t n, bool) {
 static bool subscribe() {
   NimBLEClient* c = NimBLEDevice::getServer()->getClient(conn);
   if (!c) return false;
+  // Phone time FIRST, before any AMS lookup. 2026-12-26 bench: discovering the time service
+  // (0x1805) AFTER the AMS objects were looked up left AMS silent -- notifications stopped right
+  // after the first burst when it ran after the Entity Update writes, and none arrived at all
+  // when it ran between the AMS lookup and the subscribe. INFERRED: a later service discovery
+  // invalidates the earlier remote-characteristic objects in NimBLE-Arduino.
+  readTime();
   NimBLERemoteService* s = c->getService(SVC);
   if (!s) return false;
   NimBLERemoteCharacteristic* u = s->getCharacteristic(UPD);
   chAttr = s->getCharacteristic(ATTR);
-  if (!u || !u->subscribe(true, onUpdate, true)) return false;
+  if (!u) return false;
+  if (!u->subscribe(true, onUpdate, true)) return false;
+  chUpd = u;
   const uint8_t p[] = { ENT_PLAYER, PL_NAME, PL_PLAYBACK_INFO };
   const uint8_t q[] = { ENT_QUEUE, Q_INDEX, Q_COUNT };
   const uint8_t t[] = { ENT_TRACK, TR_ARTIST, TR_ALBUM, TR_TITLE, TR_DURATION };
@@ -216,9 +229,8 @@ static void ams_poll() {
     lastTry = millis();
     subscribed = subscribe();
     if (ams_verbose) Serial.printf("[ams] %s\n", subscribed ? "subscribed" : "not ready, retrying");
-    if (subscribed) readTime();
   }
-  if (!linkUp && subscribed) { subscribed = false; chAttr = nullptr; }
+  if (!linkUp && subscribed) { subscribed = false; chAttr = nullptr; chUpd = nullptr; }
   ams.connected = linkUp && subscribed;
   if (ams.connected) { ams.lastSeenMs = millis(); ams.injected = false; }
 
@@ -229,7 +241,37 @@ static void ams_poll() {
 
   Update* u;
   while (xQueueReceive(queue, &u, 0) == pdTRUE) { apply(u); delete u; }
+
+  // Fallback: a track with an artist but no title, 3 s after the last field -> ask for the
+  // title and album directly (Entity Attribute read), at most every 5 s.
+  static uint32_t lastAsk = 0;
+  if (ams.connected && chAttr && ams.title.empty() && !ams.artist.empty() &&
+      millis() - ams.lastTrackFieldMs > 3000 && millis() - lastAsk > 5000) {
+    lastAsk = millis();
+    std::string t = readFull(ENT_TRACK, TR_TITLE, ""), al = readFull(ENT_TRACK, TR_ALBUM, "");
+    if (ams_verbose) Serial.printf("[ams] direct read: title \"%s\", album \"%s\"\n", t.c_str(), al.c_str());
+    if (!t.empty()) {
+      ams.title = t; if (!al.empty()) ams.album = al;
+      ams.trackGen++; ams.lastTrackFieldMs = millis();
+    }
+  }
 }
+
+// Write the three Entity Update registrations again (serial 'r'): the phone answers with the
+// current values, which shows whether notifications still flow on this connection.
+static bool ams_reregister() {
+  using namespace ams_impl;
+  if (!chUpd) return false;
+  const uint8_t p[] = { ENT_PLAYER, PL_NAME, PL_PLAYBACK_INFO };
+  const uint8_t q[] = { ENT_QUEUE, Q_INDEX, Q_COUNT };
+  const uint8_t t[] = { ENT_TRACK, TR_ARTIST, TR_ALBUM, TR_TITLE, TR_DURATION };
+  bool ok = chUpd->writeValue(p, sizeof p, true);
+  ok = chUpd->writeValue(q, sizeof q, true) && ok;
+  ok = chUpd->writeValue(t, sizeof t, true) && ok;
+  return ok;
+}
+
+static uint32_t ams_notify_count() { return ams_impl::notifyCount; }
 
 static void ams_forget_bonds() { NimBLEDevice::deleteAllBonds(); }
 

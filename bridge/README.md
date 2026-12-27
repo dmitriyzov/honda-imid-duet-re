@@ -134,6 +134,39 @@ Still OPEN: confirmation on the car itself. Details are in
 [../reference/duet-nowplaying-protocol.md](../reference/duet-nowplaying-protocol.md), "Fast-skip
 sequences on the desk bench".
 
+## First full-chain bench test (2026-12-26): iPhone → ESP32 → SparkFun → iMID
+
+ESP32 DevKit + SparkFun BOB-12009, wired as `wiring-bench.svg` and powered from the laptop's
+USB. iMID on the bench supply. Apple Music on the owner's iPhone.
+
+- **Works.** "Hotel California / Hotel California / Eagles, 6 of 2251" appeared. Ten skips
+  followed, forwards and back, and the owner saw each one change "almost instantly". The log:
+  - phone title → track sent: **~0.1 s** (the 80 ms settle);
+  - title on the wire: ~0.07 s later;
+  - 10 tracks, 126 iMID ACKs, 93 AMS notifications, no errors.
+- A burst of three titles in 290 ms during a fast skip collapsed to the final one, as designed.
+- The clock was set from the phone's time (9:13 PM).
+- Cyrillic titles were sent; whether the iMID drew them is not yet reported.
+- **The SparkFun channel-1 drive (passive 10 kΩ pull-up) is fine** on the bench iMID, and
+  channel 2 returns the iMID's ACKs to GPIO16. The car's harness is still to be tried.
+
+Two faults found on the way:
+1. **No ground between the bridge and the iMID.** Only the short frames (keep-alives, clock) were
+   ACKed, 9 of 9. The long status/text frames got 2 ACKs out of ~95, and the screen showed
+   nothing, with a brief flash of the iPod screen while probing. The fix is ESP32/SparkFun GND
+   to iMID A10 GND, the one shared ground. The same lesson as 2026-11-25: check the ground
+   before suspecting the protocol.
+2. **Phone time lookup broke AMS.** The sketch looked up the phone's Current Time Service after
+   the AMS objects. The phone's burst stopped after the first track attribute (artist only, so
+   no title and no track). When the lookup sat between the AMS lookup and the subscribe, not a
+   single notification arrived. Looking up the time service first fixed it (`ams.h`
+   `subscribe()`). INFERRED cause: a later service discovery invalidates the earlier remote
+   characteristic objects in NimBLE-Arduino 2.x.
+   Added with the fix:
+   - `p` now prints the raw AMS notification count;
+   - serial `r` re-registers for AMS updates;
+   - a fallback reads the title directly when only the artist arrived.
+
 ## Wiring
 
 Parts for the permanent install, with a one-picture circuit: [PARTS.md](PARTS.md).
@@ -383,8 +416,10 @@ What remains:
   somehow. Harmless — the bridge sets the clock instead.
 - **No numeric elapsed time** appears in iPod mode. The progress bar may simply replace it;
   not proven either way.
-- **Fast skipping** — fixed on the bench (minimal sequence, see "Fast skip" above); confirm in the car.
-- **The phone's clock on the iMID** — sent like the proven 7:11 test, not yet seen on the iMID.
+- **Fast skipping** — fixed on the bench (minimal sequence, see "Fast skip" above), and seen
+  working end to end with the phone on 2026-12-26. Confirm in the car.
+- **The phone's clock on the iMID** — seen on the bench iMID 2026-12-26 (set at connect, in an
+  idle group).
   Whether the clock tick is accepted while a track is showing is untested; the bridge only
   sends it in idle groups, as the stock radio does.
 - **Shuffle / repeat** — the phone sends both modes, but how (or whether) DUET carries them is

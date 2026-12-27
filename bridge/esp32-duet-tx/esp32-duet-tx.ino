@@ -173,10 +173,11 @@ static void printState() {
   unsigned track, total;
   counter(track, total);
   Serial.printf("phone %s, app \"%s\", state %d, %s / %s / %s, %.0f of %.0f s, queue %d/%d, "
-                "showing %d, tracks sent %lu, iMID acks %lu, iMID frames %lu\n",
+                "showing %d, tracks sent %lu, iMID acks %lu, iMID frames %lu, AMS notifications %lu\n",
                 ams.connected ? "connected" : "absent", ams.app.c_str(), ams.playState,
                 ams.title.c_str(), ams.album.c_str(), ams.artist.c_str(), ams.elapsedNow(),
-                ams.duration, ams.queueIndex, ams.queueCount, showing, tx_tracks, acks, rx_frames);
+                ams.duration, ams.queueIndex, ams.queueCount, showing, tx_tracks, acks, rx_frames,
+                (unsigned long)ams_notify_count());
 }
 
 static void serialCommands() {
@@ -185,6 +186,7 @@ static void serialCommands() {
   line.trim();
   if (line == "p") printState();
   else if (line == "f") { ams_forget_bonds(); Serial.println("bonds deleted"); }
+  else if (line == "r") Serial.printf("re-register: %s\n", ams_reregister() ? "ok" : "failed");
   else if (line.startsWith("t ")) {
     String s = line.substring(2);
     int a = s.indexOf('|'), b = a < 0 ? -1 : s.indexOf('|', a + 1);
@@ -202,7 +204,7 @@ void setup() {
   Duet.begin(DUET_BAUD, SERIAL_8E1, PIN_DUET_RX, PIN_DUET_TX);
   ams_begin(BLE_NAME);
   Serial.printf("\niPhone -> iMID bridge. Pair \"%s\" in the iPhone's Bluetooth settings.\n", BLE_NAME);
-  Serial.println("Serial: p = state, f = forget bonds, t Title|Album|Artist = fake track");
+  Serial.println("Serial: p = state, f = forget bonds, r = re-register AMS, t Title|Album|Artist = fake track");
 }
 
 void loop() {
