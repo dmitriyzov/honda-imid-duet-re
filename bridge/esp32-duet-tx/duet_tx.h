@@ -176,8 +176,21 @@ static void duet_send_ipod_status(unsigned elapsed_s, unsigned track, unsigned t
     duet_put(f, duet_wrap(p, sizeof p, f));
 }
 
-/* UTF-8 -> UTF-16 code units, at most `max` units, never splitting a surrogate pair.
- * Malformed bytes become U+FFFD. Returns the number of units written. */
+/* Characters the iMID cannot draw (bench 2026-12-26: emoji render as dots, and so does the BMP
+ * snowflake U+2744): everything outside the Basic Multilingual Plane; the BMP symbol blocks
+ * emoji come from -- Misc Technical U+2300-23FF, Misc Symbols + Dingbats U+2600-27BF (incl. the
+ * music notes, untested), Misc Symbols and Arrows U+2B00-2BFF; and the invisible emoji glue --
+ * variation selectors U+FE00-FE0F, zero-width joiner U+200D, combining keycap U+20E3.
+ * Same rule as ipod_droppable() in tools/duet/duet_encode.py. */
+static int duet_droppable(uint32_t cp) {
+    return cp >= 0x10000 || (cp >= 0x2300 && cp <= 0x23ff) || (cp >= 0x2600 && cp <= 0x27bf) ||
+           (cp >= 0x2b00 && cp <= 0x2bff) || (cp >= 0xfe00 && cp <= 0xfe0f) ||
+           cp == 0x200d || cp == 0x20e3;
+}
+
+/* UTF-8 -> UTF-16 code units for the iMID, at most `max` units. Drops undrawable characters
+ * (duet_droppable) and the space runs that leaves: no leading space, no doubled space, no
+ * trailing space. Malformed bytes become U+FFFD. Returns the number of units written. */
 static size_t duet_utf8_to_utf16(const char *s, uint16_t *out, size_t max) {
     const uint8_t *p = (const uint8_t *)(s ? s : "");
     size_t n = 0;
@@ -193,16 +206,12 @@ static size_t duet_utf8_to_utf16(const char *s, uint16_t *out, size_t max) {
             cp = (cp << 6) | (p[i] & 0x3f);
         }
         p += len;
-        if (cp >= 0x10000) {
-            if (n + 2 > max) break;
-            cp -= 0x10000;
-            out[n++] = (uint16_t)(0xd800 | (cp >> 10));
-            out[n++] = (uint16_t)(0xdc00 | (cp & 0x3ff));
-        } else {
-            if (n + 1 > max) break;
-            out[n++] = (uint16_t)cp;
-        }
+        if (duet_droppable(cp)) continue;
+        if (cp == ' ' && (n == 0 || out[n - 1] == ' ')) continue;
+        if (n + 1 > max) break;
+        out[n++] = (uint16_t)cp;          /* everything left is in the BMP: one unit each */
     }
+    while (n && out[n - 1] == ' ') n--;
     return n;
 }
 

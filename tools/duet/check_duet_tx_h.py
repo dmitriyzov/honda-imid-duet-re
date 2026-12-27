@@ -30,6 +30,12 @@ int main(void) {
     duet_send_ipod_text(DUET_IPOD_ARTIST, "");
     duet_send_ipod_text(DUET_IPOD_TITLE, "Gianmarco Soresi Stand-Up: ChatGPT, Musical Theater");
     duet_send_ipod_text(DUET_IPOD_TITLE, "emoji \xf0\x9f\x8e\xb5 here");               /* U+1F3B5 */
+    /* "Heart 🎄🕯️ | Cozy" (U+1F384, U+1F56F + U+FE0F) and a ZWJ family + keycap, trailing emoji */
+    duet_send_ipod_text(DUET_IPOD_ALBUM, "Heart \xf0\x9f\x8e\x84\xf0\x9f\x95\xaf\xef\xb8\x8f | Cozy");
+    duet_send_ipod_text(DUET_IPOD_ARTIST, " \xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9 1\xe2\x83\xa3 Band \xf0\x9f\x8e\xb8");
+    duet_send_ipod_text(DUET_IPOD_TITLE, "\xf0\x9f\x8e\xb5");                           /* emoji only */
+    /* "Winter Fireplace ❄️🔥 Jazz ⭐ ⏰ ✅" -- BMP symbols U+2744, U+2B50, U+23F0, U+2705 */
+    duet_send_ipod_text(DUET_IPOD_TITLE, "Winter Fireplace \xe2\x9d\x84\xef\xb8\x8f\xf0\x9f\x94\xa5 Jazz \xe2\xad\x90 \xe2\x8f\xb0 \xe2\x9c\x85");
     duet_send_ipod_status(80, 7, 0, 1, 0, 0);
     duet_send_ipod_status(125, 148, 2252, 1, 37, 0);
     duet_send_ipod_status(0, 1, 1, 1, 1, 1);
@@ -55,6 +61,10 @@ def expected():
         E.ipod_nowplaying(E.IPOD_ARTIST, ""),
         E.ipod_nowplaying(E.IPOD_TITLE, "Gianmarco Soresi Stand-Up: ChatGPT, Musical Theater"),
         E.ipod_nowplaying(E.IPOD_TITLE, "emoji 🎵 here"),
+        E.ipod_nowplaying(E.IPOD_ALBUM, "Heart 🎄🕯️ | Cozy"),
+        E.ipod_nowplaying(E.IPOD_ARTIST, " 👨‍👩 1⃣ Band 🎸"),
+        E.ipod_nowplaying(E.IPOD_TITLE, "🎵"),
+        E.ipod_nowplaying(E.IPOD_TITLE, "Winter Fireplace ❄️🔥 Jazz ⭐ ⏰ ✅"),
         E.ipod_status(80, track=7, total=0, percent=0, show_count=True),
         E.ipod_status(125, track=148, total=2252, percent=37, show_count=True),
         E.ipod_status(0, track=1, total=1, percent=1, show_count=True, boundary=True),

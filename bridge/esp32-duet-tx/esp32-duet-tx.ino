@@ -125,7 +125,8 @@ static unsigned    seqTrack = 0, seqTotal = 0;
 // The album line: the album, or the app's name when the app gives no album (YouTube and
 // YouTube Music usually send none), so the middle line says where the sound comes from.
 static std::string albumLine() {
-  return ams.album.empty() ? ams.app : ams.album;
+  uint16_t u[DUET_IPOD_MAX_CHARS];               // an album of nothing but emoji is empty too
+  return duet_utf8_to_utf16(ams.album.c_str(), u, DUET_IPOD_MAX_CHARS) ? ams.album : ams.app;
 }
 
 static void sendTrack() {

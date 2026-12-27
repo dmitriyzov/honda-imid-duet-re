@@ -138,12 +138,36 @@ IPOD_HEADER   = bytes([0x46, 0x50, 0x06, 0x01, 0x00])
 IPOD_TEXT_TAG = 0x02
 IPOD_MAX_CHARS = (NP_LEN - len(IPOD_HEADER) - 2) // 2      # 32 UTF-16 code units
 
+def ipod_droppable(cp):
+    """Characters the iMID cannot draw (bench 2026-12-26: emoji render as dots, and so does the
+    BMP snowflake U+2744): everything outside the Basic Multilingual Plane (emoji live there);
+    the BMP symbol blocks emoji are drawn from -- Miscellaneous Technical U+2300-23FF (watch,
+    hourglass, media keys), Miscellaneous Symbols + Dingbats U+2600-27BF (sun, snowflake, heart,
+    star, check marks; also the music notes U+2669-266F, untested on the iMID), Miscellaneous
+    Symbols and Arrows U+2B00-2BFF (star, squares); and the invisible emoji glue -- variation
+    selectors U+FE00-FE0F, zero-width joiner U+200D, combining keycap U+20E3."""
+    return (cp >= 0x10000 or 0x2300 <= cp <= 0x23FF or 0x2600 <= cp <= 0x27BF or
+            0x2B00 <= cp <= 0x2BFF or 0xFE00 <= cp <= 0xFE0F or cp in (0x200D, 0x20E3))
+
+def ipod_clean(text):
+    """Drop undrawable characters, collapse the runs of spaces that leaves, cut to 32 units.
+    Mirrors duet_utf8_to_utf16() in bridge/esp32-duet-tx/duet_tx.h exactly."""
+    out = []
+    for ch in text or "":
+        if ipod_droppable(ord(ch)):
+            continue
+        if ch == ' ' and (not out or out[-1] == ' '):
+            continue                       # no leading space, no doubled space
+        out.append(ch)
+    return ''.join(out[:IPOD_MAX_CHARS]).rstrip(' ')
+
 def ipod_nowplaying(field, text=""):
     """op 0x50 sub-type 0x06 -- one iPod/USB text field. 71-byte payload, as the disc family."""
     p = bytearray(IPOD_HEADER); p.append(field)
+    text = ipod_clean(text)
     if text:
         p.append(IPOD_TEXT_TAG)
-        p += text[:IPOD_MAX_CHARS].encode('utf-16-be')
+        p += text.encode('utf-16-be')
     p += b'\x00' * (NP_LEN - len(p))
     return bytes(p)
 
