@@ -6,6 +6,7 @@
 // AMS was measured working with wired CarPlay running (2026-12-17, bridge/README.md).
 //
 // Behaviour:
+//   * No album from the app (YouTube, YouTube Music): the album line shows the app's name.
 //   * Track change: waits SETTLE_MS after the last title/album/artist update (the phone sends
 //     a song's fields within ~30 ms, album last), then sends the minimal iPod track change
 //     (boundary status + the three fields, ~0.2 s; duet_tx.h), one frame per loop() pass. A newer
@@ -121,14 +122,20 @@ static uint32_t    seqDue = 0;
 static std::string seqTitle, seqAlbum, seqArtist;
 static unsigned    seqTrack = 0, seqTotal = 0;
 
+// The album line: the album, or the app's name when the app gives no album (YouTube and
+// YouTube Music usually send none), so the middle line says where the sound comes from.
+static std::string albumLine() {
+  return ams.album.empty() ? ams.app : ams.album;
+}
+
 static void sendTrack() {
   counter(seqTrack, seqTotal);
   if (seqStep >= 0) Serial.printf("%8lu [duet] abandoning \"%s\" at step %d\n", millis(),
                                   seqTitle.c_str(), seqStep);
-  Serial.printf("%8lu [duet] track: %s | %s | %s  (%u of %u)\n", millis(), ams.title.c_str(),
-                ams.album.c_str(), ams.artist.c_str(), seqTotal ? seqTrack : 1,
+  seqTitle = ams.title; seqAlbum = albumLine(); seqArtist = ams.artist;
+  Serial.printf("%8lu [duet] track: %s | %s | %s  (%u of %u)\n", millis(), seqTitle.c_str(),
+                seqAlbum.c_str(), seqArtist.c_str(), seqTotal ? seqTrack : 1,
                 seqTotal ? seqTotal : 1);
-  seqTitle = ams.title; seqAlbum = ams.album; seqArtist = ams.artist;
   seqStep = 0; seqDue = millis();
   sentTitle = ams.title; sentAlbum = ams.album; sentArtist = ams.artist;
   showing = true;
