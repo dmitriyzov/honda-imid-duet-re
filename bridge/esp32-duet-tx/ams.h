@@ -15,6 +15,7 @@
 #pragma once
 #include <NimBLEDevice.h>
 #include <string>
+#include "console.h"
 
 struct AmsState {
   bool        connected = false;      // encrypted link up and AMS subscribed
@@ -73,19 +74,64 @@ static NimBLERemoteCharacteristic* chAttr = nullptr;
 static NimBLERemoteCharacteristic* chUpd = nullptr;
 static void readTime();
 
+// ---- several connections: the iPhone (AMS) plus Bluetooth consoles (console.h) -------------
+// `conn` is the one connection used for AMS: the first one, or later the first encrypted peer
+// that has not failed AMS. A peer that never shows the AMS service (a Mac console, an app on
+// another phone) is marked non-AMS and stays connected as a console only.
+struct Peer { uint16_t h; bool wasBonded; bool nonAms; };
+// Link events from the NimBLE callbacks, printed later from ams_poll() (Console is loop-only).
+struct LinkEvent { uint8_t kind; uint16_t h; int reason; };    // 0 disconnect, 1 pair failed, 2 refused
+static QueueHandle_t events;
+static void linkEvent(uint8_t kind, uint16_t h, int reason) {
+  LinkEvent e{ kind, h, reason };
+  if (events) xQueueSend(events, &e, 0);
+}
+static Peer peers[CONSOLE_MAX_PEERS] = { {0xFFFF}, {0xFFFF}, {0xFFFF}, {0xFFFF} };
+static Peer* peer(uint16_t h, bool add) {
+  for (auto& p : peers) if (p.h == h) return &p;
+  if (add) for (auto& p : peers) if (p.h == 0xFFFF) { p = { h, false, false }; return &p; }
+  return nullptr;
+}
+
+// Pairing window: a device that was NOT bonded before may bond only while this is open: for
+// PAIR_WINDOW_MS after power-up, and again after 'f' (forget) or 'o' (open). Outside it, a new
+// bond is deleted and the link dropped, so a stranger cannot pair and use the console.
+static const uint32_t PAIR_WINDOW_MS = 180000;
+static volatile uint32_t pairOpenUntil = PAIR_WINDOW_MS;
+static bool pairWindowOpen() { return (int32_t)(pairOpenUntil - millis()) > 0; }
+
 class ServerCB : public NimBLEServerCallbacks {
-  void onConnect(NimBLEServer*, NimBLEConnInfo& ci) override {
-    conn = ci.getConnHandle();
-    NimBLEDevice::startSecurity(ci.getConnHandle());    // AMS refuses unencrypted links
+  void onConnect(NimBLEServer* s, NimBLEConnInfo& ci) override {
+    uint16_t h = ci.getConnHandle();
+    Peer* p = peer(h, true);
+    if (p) p->wasBonded = NimBLEDevice::isBonded(ci.getIdAddress());
+    if (conn == 0xFFFF) conn = h;                       // first comer is the AMS candidate
+    NimBLEDevice::startSecurity(h);                     // AMS and the console need encryption
+    if (s->getConnectedCount() < CONFIG_BT_NIMBLE_MAX_CONNECTIONS)
+      NimBLEDevice::startAdvertising();                 // stay visible for a console
   }
-  void onDisconnect(NimBLEServer*, NimBLEConnInfo&, int reason) override {
-    if (ams_verbose) Serial.printf("[ble] disconnected, reason 0x%02x\n", reason);
-    linkUp = false; conn = 0xFFFF;
+  void onDisconnect(NimBLEServer*, NimBLEConnInfo& ci, int reason) override {
+    uint16_t h = ci.getConnHandle();
+    linkEvent(0, h, reason);
+    if (Peer* p = peer(h, false)) p->h = 0xFFFF;
+    console_disconnected(h);
+    if (h == conn) { linkUp = false; conn = 0xFFFF; }
     NimBLEDevice::startAdvertising();                   // a 0x208 timeout otherwise left us dark
   }
   void onAuthenticationComplete(NimBLEConnInfo& ci) override {
-    if (ci.isEncrypted()) linkUp = true;
-    else if (ams_verbose) Serial.println("[ble] pairing FAILED -- forget the device on the phone, 'f' here");
+    uint16_t h = ci.getConnHandle();
+    if (!ci.isEncrypted()) {
+      linkEvent(1, h, 0);
+      return;
+    }
+    Peer* p = peer(h, false);
+    if (p && !p->wasBonded && !pairWindowOpen()) {
+      linkEvent(2, h, 0);
+      NimBLEDevice::deleteBond(ci.getIdAddress());
+      NimBLEDevice::getServer()->disconnect(h);
+      return;
+    }
+    if (h == conn) linkUp = true;
   }
 };
 
@@ -144,13 +190,13 @@ static void readTime() {
   if (!c) return;
   NimBLERemoteService* s = c->getService(NimBLEUUID((uint16_t)0x1805));
   NimBLERemoteCharacteristic* ct = s ? s->getCharacteristic(NimBLEUUID((uint16_t)0x2A2B)) : nullptr;
-  if (!ct) { if (ams_verbose) Serial.println("[time] phone offers no Current Time Service"); return; }
+  if (!ct) { if (ams_verbose) Console.println("[time] phone offers no Current Time Service"); return; }
   NimBLEAttValue v = ct->readValue();
   takeTime(v.data(), v.length());
   ams.timeGen++;
   if (ct->canNotify()) ct->subscribe(true, onTime, true);
   if (ams_verbose && ams.timeValid)
-    Serial.printf("[time] phone says %02u:%02u:%02u\n", ams.secOfDay / 3600,
+    Console.printf("[time] phone says %02u:%02u:%02u\n", ams.secOfDay / 3600,
                   ams.secOfDay / 60 % 60, ams.secOfDay % 60);
 }
 
@@ -167,7 +213,7 @@ static void apply(Update* u) {
   if (u->flags & 0x01) v = readFull(u->ent, u->attr, v);   // Truncated flag
   // t = ms since boot when the notification ARRIVED (stamped in the BLE callback), so the gaps
   // between fields are the phone's own spacing, not loop() latency.
-  if (ams_verbose) Serial.printf("%8lu [upd] entity %u attr %u: \"%s\"\n", (unsigned long)u->rxMs,
+  if (ams_verbose) Console.printf("%8lu [upd] entity %u attr %u: \"%s\"\n", (unsigned long)u->rxMs,
                                  u->ent, u->attr, v.c_str());
   auto track = [&](std::string& f) {
     if (f != v) { f = v; ams.trackGen++; }
@@ -202,6 +248,7 @@ static void apply(Update* u) {
 static void ams_begin(const char* name) {
   using namespace ams_impl;
   queue = xQueueCreate(32, sizeof(Update*));
+  events = xQueueCreate(8, sizeof(LinkEvent));
   NimBLEDevice::init(name);
   NimBLEDevice::setMTU(185);
   NimBLEDevice::setSecurityAuth(true, false, true);          // bond, Just Works, secure conn.
@@ -209,6 +256,7 @@ static void ams_begin(const char* name) {
   NimBLEServer* srv = NimBLEDevice::createServer();
   srv->setCallbacks(new ServerCB());
   srv->advertiseOnDisconnect(true);
+  console_begin(srv);                                        // Bluetooth console (console.h)
 
   uint8_t sol[18] = { 17, 0x15 };                            // 128-bit service solicitation
   memcpy(sol + 2, SVC.getValue(), 16);                       // little-endian, as NimBLE stores it
@@ -216,6 +264,7 @@ static void ams_begin(const char* name) {
   adv.setFlags(BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP);
   adv.addData(sol, sizeof sol);
   scan.setName(name);
+  scan.addServiceUUID(console_impl::NUS_SVC);                // so console apps list the bridge
   NimBLEAdvertising* a = NimBLEDevice::getAdvertising();
   a->setAdvertisementData(adv);
   a->setScanResponseData(scan);
@@ -225,10 +274,35 @@ static void ams_begin(const char* name) {
 static void ams_poll() {
   using namespace ams_impl;
   static uint32_t lastTry = 0, lastBeat = 0;
+  static int fails = 0;
+  LinkEvent e;
+  while (events && xQueueReceive(events, &e, 0) == pdTRUE) {
+    if (!ams_verbose) continue;
+    if (e.kind == 0) Console.printf("[ble] disconnected 0x%04x, reason 0x%02x\n", e.h, e.reason);
+    if (e.kind == 1) Console.println("[ble] pairing FAILED -- forget the device on the phone, 'f' here");
+    if (e.kind == 2) Console.println("[ble] new device refused: pairing window closed "
+                                     "(send 'o' from a paired console, or power-cycle)");
+  }
+  // No AMS candidate (the last one left, or failed): take the first encrypted peer not yet
+  // marked non-AMS -- e.g. the iPhone, connected while a Mac console held the first slot.
+  if (conn == 0xFFFF) {
+    for (auto& p : peers) {
+      if (p.h == 0xFFFF || p.nonAms) continue;
+      if (NimBLEDevice::getServer()->getPeerInfoByHandle(p.h).isEncrypted()) {
+        conn = p.h; linkUp = true; fails = 0; break;
+      }
+    }
+  }
   if (linkUp && !subscribed && millis() - lastTry > 2000) {
     lastTry = millis();
     subscribed = subscribe();
-    if (ams_verbose) Serial.printf("[ams] %s\n", subscribed ? "subscribed" : "not ready, retrying");
+    if (ams_verbose) Console.printf("[ams] %s\n", subscribed ? "subscribed" : "not ready, retrying");
+    if (subscribed) fails = 0;
+    else if (++fails >= 5) {                                 // ~10 s with no AMS service on it
+      if (ams_verbose) Console.printf("[ams] peer 0x%04x has no AMS: console only\n", conn);
+      if (Peer* p = peer(conn, false)) p->nonAms = true;
+      conn = 0xFFFF; linkUp = false; fails = 0;
+    }
   }
   if (!linkUp && subscribed) { subscribed = false; chAttr = nullptr; chUpd = nullptr; }
   ams.connected = linkUp && subscribed;
@@ -249,7 +323,7 @@ static void ams_poll() {
       millis() - ams.lastTrackFieldMs > 3000 && millis() - lastAsk > 5000) {
     lastAsk = millis();
     std::string t = readFull(ENT_TRACK, TR_TITLE, ""), al = readFull(ENT_TRACK, TR_ALBUM, "");
-    if (ams_verbose) Serial.printf("[ams] direct read: title \"%s\", album \"%s\"\n", t.c_str(), al.c_str());
+    if (ams_verbose) Console.printf("[ams] direct read: title \"%s\", album \"%s\"\n", t.c_str(), al.c_str());
     if (!t.empty()) {
       ams.title = t; if (!al.empty()) ams.album = al;
       ams.trackGen++; ams.lastTrackFieldMs = millis();
@@ -273,7 +347,14 @@ static bool ams_reregister() {
 
 static uint32_t ams_notify_count() { return ams_impl::notifyCount; }
 
-static void ams_forget_bonds() { NimBLEDevice::deleteAllBonds(); }
+static void ams_forget_bonds() {
+  NimBLEDevice::deleteAllBonds();
+  ams_impl::pairOpenUntil = millis() + ams_impl::PAIR_WINDOW_MS;   // re-pairing must be possible
+}
+
+// Let a new device bond for the next `ms` (serial / console 'o').
+static void ams_open_pairing(uint32_t ms) { ams_impl::pairOpenUntil = millis() + ms; }
+static bool ams_pairing_open() { return ams_impl::pairWindowOpen(); }
 
 // Test hook: feed a fake track through the same path the phone uses.
 static void ams_inject(const std::string& title, const std::string& album, const std::string& artist) {

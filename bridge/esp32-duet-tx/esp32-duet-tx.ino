@@ -21,8 +21,11 @@
 //     connects (before the first track). The iMID keeps time itself in between, so a time
 //     change notified mid-track (DST) lands at the next idle group or reconnect.
 //
-// Serial (115200):  p = print state   f = forget all phone bonds
-//                   t Title|Album|Artist = show a fake track (bench test without a phone)
+// Commands -- USB serial (115200) or the Bluetooth console (console.h; Bluefruit Connect > UART,
+// nRF Connect, or tools/duet/bridge_console.py on a Mac):
+//   p state   t Title|Album|Artist fake track   r re-register AMS   o open pairing 3 min
+//   f forget all bonds (opens pairing)   h help
+// New devices can bond only in the pairing window: 3 min after power-up, or after 'o' / 'f'.
 //
 // WIRING -- the signal names are the HEAD UNIT's point of view, so they do NOT cross:
 //   ESP32 TX (GPIO17) -> DUET_TX   (iMID A29 / radio B5)   via a 3.3 V -> 5 V level shifter
@@ -131,10 +134,10 @@ static std::string albumLine() {
 
 static void sendTrack() {
   counter(seqTrack, seqTotal);
-  if (seqStep >= 0) Serial.printf("%8lu [duet] abandoning \"%s\" at step %d\n", millis(),
+  if (seqStep >= 0) Console.printf("%8lu [duet] abandoning \"%s\" at step %d\n", millis(),
                                   seqTitle.c_str(), seqStep);
   seqTitle = ams.title; seqAlbum = albumLine(); seqArtist = ams.artist;
-  Serial.printf("%8lu [duet] track: %s | %s | %s  (%u of %u)\n", millis(), seqTitle.c_str(),
+  Console.printf("%8lu [duet] track: %s | %s | %s  (%u of %u)\n", millis(), seqTitle.c_str(),
                 seqAlbum.c_str(), seqArtist.c_str(), seqTotal ? seqTrack : 1,
                 seqTotal ? seqTotal : 1);
   seqStep = 0; seqDue = millis();
@@ -148,7 +151,7 @@ static void runSequence() {
   unsigned pause = duet_ipod_track_step(seqStep, seqTitle.c_str(), seqAlbum.c_str(),
                                         seqArtist.c_str(), seqTrack, seqTotal);
   seqDue = millis() + pause;
-  if (seqStep == DUET_IPOD_TITLE_STEP) Serial.printf("%8lu [duet] title on the wire\n", millis());
+  if (seqStep == DUET_IPOD_TITLE_STEP) Console.printf("%8lu [duet] title on the wire\n", millis());
   if (++seqStep >= DUET_IPOD_TRACK_STEPS) seqStep = -1;
 }
 
@@ -169,7 +172,7 @@ static void idleGroup() {
   if (ams.timeNow(hh, mm, pm)) {
     delay(14);
     duet_send_time((uint8_t)hh, (uint8_t)mm, pm);
-    Serial.printf("%8lu [duet] idle group, clock %u:%02u %s\n", millis(), hh, mm, pm ? "PM" : "AM");
+    Console.printf("%8lu [duet] idle group, clock %u:%02u %s\n", millis(), hh, mm, pm ? "PM" : "AM");
     delay(186);
   } else {
     delay(200);
@@ -180,7 +183,7 @@ static void idleGroup() {
 static void printState() {
   unsigned track, total;
   counter(track, total);
-  Serial.printf("phone %s, app \"%s\", state %d, %s / %s / %s, %.0f of %.0f s, queue %d/%d, "
+  Console.printf("phone %s, app \"%s\", state %d, %s / %s / %s, %.0f of %.0f s, queue %d/%d, "
                 "showing %d, tracks sent %lu, iMID acks %lu, iMID frames %lu, AMS notifications %lu\n",
                 ams.connected ? "connected" : "absent", ams.app.c_str(), ams.playState,
                 ams.title.c_str(), ams.album.c_str(), ams.artist.c_str(), ams.elapsedNow(),
@@ -188,13 +191,19 @@ static void printState() {
                 (unsigned long)ams_notify_count());
 }
 
-static void serialCommands() {
-  if (!Serial.available()) return;
-  String line = Serial.readStringUntil('\n');
+static const char* HELP =
+  "commands: p state | t Title|Album|Artist fake track | r re-register AMS | "
+  "o open pairing 3 min | f forget all bonds | h help";
+
+static void command(String line) {
   line.trim();
+  if (line.isEmpty()) return;
+  Console.printf("> %s\n", line.c_str());
   if (line == "p") printState();
-  else if (line == "f") { ams_forget_bonds(); Serial.println("bonds deleted"); }
-  else if (line == "r") Serial.printf("re-register: %s\n", ams_reregister() ? "ok" : "failed");
+  else if (line == "h" || line == "?") Console.println(HELP);
+  else if (line == "f") { ams_forget_bonds(); Console.println("bonds deleted; pairing open 3 min"); }
+  else if (line == "o") { ams_open_pairing(180000); Console.println("pairing open for 3 min"); }
+  else if (line == "r") Console.printf("re-register: %s\n", ams_reregister() ? "ok" : "failed");
   else if (line.startsWith("t ")) {
     String s = line.substring(2);
     int a = s.indexOf('|'), b = a < 0 ? -1 : s.indexOf('|', a + 1);
@@ -203,6 +212,14 @@ static void serialCommands() {
     String artist = b < 0 ? "" : s.substring(b + 1);
     ams_inject(title.c_str(), album.c_str(), artist.c_str());
   }
+  else Console.printf("unknown command; %s\n", HELP);
+}
+
+// Commands from USB serial and from Bluetooth consoles (console.h): the same set.
+static void commands() {
+  if (Serial.available()) command(Serial.readStringUntil('\n'));
+  std::string c;
+  while (console_take(c)) command(String(c.c_str()));
 }
 
 void setup() {
@@ -211,14 +228,16 @@ void setup() {
   // SERIAL_8E1 -- EVEN parity. 8N1 frames are silently ignored by the iMID.
   Duet.begin(DUET_BAUD, SERIAL_8E1, PIN_DUET_RX, PIN_DUET_TX);
   ams_begin(BLE_NAME);
-  Serial.printf("\niPhone -> iMID bridge. Pair \"%s\" in the iPhone's Bluetooth settings.\n", BLE_NAME);
-  Serial.println("Serial: p = state, f = forget bonds, r = re-register AMS, t Title|Album|Artist = fake track");
+  Console.printf("\niPhone -> iMID bridge. Pair \"%s\" in the iPhone's Bluetooth settings.\n", BLE_NAME);
+  Console.println(HELP);
+  Console.println("Bluetooth console: Nordic UART (Bluefruit Connect > UART), bonded devices only");
 }
 
 void loop() {
   ams_poll();
   service_rx();
-  serialCommands();
+  commands();
+  console_poll();
 
   const uint32_t now = millis();
   const bool phonePresent = ams.connected || ams.injected || (ams.lastSeenMs &&
@@ -242,7 +261,7 @@ void loop() {
 
   // Phone gone for good: drop back to the idle keep-alive (iMID shows its clock).
   if (!phonePresent && showing) {
-    Serial.println("[duet] phone gone -> idle");
+    Console.println("[duet] phone gone -> idle");
     showing = false;
     sentTitle.clear(); sentAlbum.clear(); sentArtist.clear();
   }

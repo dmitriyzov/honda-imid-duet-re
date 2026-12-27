@@ -167,6 +167,26 @@ Two faults found on the way:
    - serial `r` re-registers for AMS updates;
    - a fallback reads the title directly when only the artist arrived.
 
+## Bluetooth console: log and commands without a cable (built 2026-12-26, NOT yet run)
+
+`console.h` adds a standard Nordic UART Service to the bridge's Bluetooth server, beside the
+iPhone's AMS link. The log and the commands are the same as on USB serial:
+`p` state · `t Title|Album|Artist` fake track · `r` re-register AMS · `o` open pairing ·
+`f` forget all bonds · `h` help.
+
+- **From the iPhone:** the free *Bluefruit Connect* app (Adafruit) → CRV-iMID → UART, or
+  *nRF Connect*. The phone is already bonded.
+- **From a Mac:** `python3 tools/duet/bridge_console.py` (needs `pip install --user bleak`).
+- **Only bonded devices.** Commands and log go over encrypted links only. A device that was not
+  bonded before may pair only in the **pairing window**: 3 minutes after power-up, or after
+  `o` / `f`. Outside it, a new bond is deleted and the link dropped.
+- **Several connections.** The bridge keeps advertising while connected, up to 3 links: the
+  iPhone plus consoles. AMS stays on the first connection. A peer that shows no AMS service for
+  ~10 s (a Mac) becomes "console only", and the iPhone takes the AMS role.
+- OPEN until it runs:
+  - whether iOS lets Bluefruit use the link the system already has open to the bridge;
+  - whether a Mac console disturbs AMS timing.
+
 ## Wiring
 
 Parts for the permanent install, with a one-picture circuit: [PARTS.md](PARTS.md).
