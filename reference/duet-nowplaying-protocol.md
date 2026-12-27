@@ -1109,11 +1109,17 @@ Every field below was established by driving that byte on the car and watching t
 | 9–10 | current track number, packed BCD, `0xF` blanks leading digits |
 | 12–13 | total track count, same encoding |
 | 15–16 | elapsed time, 4 BCD digits `mmss`. **No numeric time is displayed in this mode** — the progress bar replaces it — but the head unit sends it anyway |
-| 25–27 | `50 51 52`, the field codes this source offers |
+| 24–26 | `50 51 52`, the field codes this source offers (counted from the length byte = 0, as in the template above; an earlier version of this row said 25–27) |
 | **30** | bit `0x40` shows the "*n* of *m*" count. Clear, and the iMID shows "Push SELECT for Song List" instead. The captured template has `0x1e`, i.e. the count hidden |
 | **31** | progress bar, **BCD percent, 1–99** |
 | **17** | **play-mode icons** (bench bit sweep 2026-12-25, set one bit at a time): `0x01` = **repeat one** (repeat icon with "1"), `0x10` = **shuffle**, `0x20` = **shuffle albums** (shuffle + disc icon). Bits `0x02`/`0x04`/`0x08`/`0x40`/`0x80` not yet read; repeat-all is likely among them |
-| 3 | bit `0x04` switches the screen to **"AUX extension"**, so this byte is another source/mode selector. Other bits not yet read |
+| 3 | any of bits `0x04`–`0x80` switches the screen to **"Extension" with the AUX icon** (sweep steps 50–55). `0x01`/`0x02`: nothing reported. So this byte is another source/mode selector |
+| 27 | bit `0x40` **clears the album line** (step 14). Nothing reported for its other seven bits |
+| 4 | base `0x01`. From step 56 on (`0x00`, then `0x03`, `0x05`, …) all text fields were empty. **Not conclusive**: the sweep sends the text only once, at start-up, so a step that blanks it leaves every later step looking empty. Re-run 56–79 pressing `t` (resend text) at each step |
+| 5 | bit `0x10` shows **"Loading..."** with the iPod icon (step 68): the "device is loading" state |
+| 6 | bit `0x80` shows the **volume indicator at 0**, a speaker icon with "—" (step 79). Reads as a mute or volume display. Whether other values of this byte draw a level is untested |
+
+Bit-sweep reading (2026-12-26, owner, bench, `duet_srcsweep.py --bits -i`): steps 1–127 flip one bit each of bytes 30, 27, 28, 29, 17, 18, 3, 4, 5, 6 and the `0xff` fillers 19, 20, 21, 8, 11, 14. Nothing was reported for any bit not listed in this table. Results from step 56 on were judged with the text already blank (see byte 4).
 
 ⚠ **Two traps in byte 31**, both found on the car:
 - **It is BCD, not a 0–255 scale.** Feeding it binary makes the bar run to the end and jump

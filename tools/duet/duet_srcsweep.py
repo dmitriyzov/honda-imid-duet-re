@@ -28,6 +28,9 @@ Keys:
   Right / Left   10 steps forward / back
   Enter          send the current step again, once more (for "does repeating it do anything?")
   space          toggle between the current step and the unmodified base frame (bits mode)
+  t              resend the fake track text, then the current step. The text is sent only
+                 at start-up, so after a step that blanks it, later steps show empty fields
+                 until you press t
   k              keep-alive on/off: resend the current frame every second, as a head unit
                  does (default on). Turn it off to send only on keypresses
   g              go to a step: type its number, then Enter
@@ -70,7 +73,7 @@ def frame(tmpl, value):
 
 
 KEYS_HELP = ("keys: Up/Down step  Right/Left 10 steps  Enter resend  space base/step  "
-             "k keep-alive  g goto  h help  q quit")
+             "t resend track text  k keep-alive  g goto  h help  q quit")
 
 
 def read_key(fd, timeout):
@@ -149,6 +152,13 @@ def interactive(items, put, preamble, verbose, keepalive=True):
             elif k == ' ':
                 show_base = not show_base
                 send("toggle"); last = time.monotonic()
+            elif k == 't':
+                # Put the fake track back (boundary status + title/album/artist), then the
+                # current step: once a step blanks the text, later steps would otherwise be
+                # judged on an empty screen, since the sweep sends the text only at start-up.
+                for f in preamble:
+                    rx += put(f); time.sleep(0.01)
+                send("text"); last = time.monotonic()
             elif k == 'k':
                 keepalive = not keepalive
                 print("keep-alive", "on" if keepalive else "off")
