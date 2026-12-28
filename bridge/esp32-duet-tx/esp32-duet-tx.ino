@@ -194,7 +194,7 @@ static void printState() {
 static const char* HELP =
   "commands: p state | t Title|Album|Artist fake track | r re-register AMS | "
   "o open pairing 3 min | f forget all bonds | x N HH force status byte N | x N - release | "
-  "x - release all | h help";
+  "x - release all | s toggle symbol stripping (bench) | h help";
 
 // 'x' = bench experiment: force iPod-status byte N (2..31) to hex value HH on every status frame.
 static void forceByte(String s) {
@@ -228,6 +228,10 @@ static void command(String line) {
   else if (line == "o") { ams_open_pairing(180000); Console.println("pairing open for 3 min"); }
   else if (line == "r") Console.printf("re-register: %s\n", ams_reregister() ? "ok" : "failed");
   else if (line == "x" || line.startsWith("x ")) forceByte(line.substring(1));
+  else if (line == "s") {
+    duet_keep_symbols = !duet_keep_symbols;
+    Console.printf("symbol stripping %s\n", duet_keep_symbols ? "OFF (bench: everything sent, emoji as surrogate pairs)" : "ON");
+  }
   else if (line.startsWith("t ")) {
     String s = line.substring(2);
     int a = s.indexOf('|'), b = a < 0 ? -1 : s.indexOf('|', a + 1);

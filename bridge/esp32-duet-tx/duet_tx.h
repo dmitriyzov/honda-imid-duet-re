@@ -189,6 +189,10 @@ static void duet_send_ipod_status(unsigned elapsed_s, unsigned track, unsigned t
  * music notes, untested), Misc Symbols and Arrows U+2B00-2BFF; and the invisible emoji glue --
  * variation selectors U+FE00-FE0F, zero-width joiner U+200D, combining keycap U+20E3.
  * Same rule as ipod_droppable() in tools/duet/duet_encode.py. */
+/* Bench experiment: when set (the bridge's 's' command), nothing is dropped, and characters
+ * outside the BMP go out as UTF-16 surrogate pairs, to see what the iMID draws for them. */
+static int duet_keep_symbols = 0;
+
 static int duet_droppable(uint32_t cp) {
     return cp >= 0x10000 || (cp >= 0x2300 && cp <= 0x23ff) || (cp >= 0x2600 && cp <= 0x27bf) ||
            (cp >= 0x2b00 && cp <= 0x2bff) || (cp >= 0xfe00 && cp <= 0xfe0f) ||
@@ -213,7 +217,14 @@ static size_t duet_utf8_to_utf16(const char *s, uint16_t *out, size_t max) {
             cp = (cp << 6) | (p[i] & 0x3f);
         }
         p += len;
-        if (duet_droppable(cp)) continue;
+        if (duet_keep_symbols && cp >= 0x10000 && cp <= 0x10ffff) {
+            if (n + 2 > max) break;
+            cp -= 0x10000;
+            out[n++] = (uint16_t)(0xd800 | (cp >> 10));
+            out[n++] = (uint16_t)(0xdc00 | (cp & 0x3ff));
+            continue;
+        }
+        if (!duet_keep_symbols && duet_droppable(cp)) continue;
         if (cp == ' ' && (n == 0 || out[n - 1] == ' ')) continue;
         if (n + 1 > max) break;
         out[n++] = (uint16_t)cp;          /* everything left is in the BMP: one unit each */
