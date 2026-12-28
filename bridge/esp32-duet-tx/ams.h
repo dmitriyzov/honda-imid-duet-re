@@ -26,6 +26,8 @@ struct AmsState {
   uint32_t    elapsedStampMs = 0;
   int         queueIndex = -1;        // zero-based (Apple spec); -1 = unknown
   int         queueCount = 0;         // 0 = unknown
+  int         shuffleMode = -1;       // AMS: 0 off, 1 one, 2 all; -1 = unknown
+  int         repeatMode = -1;        // AMS: 0 off, 1 one, 2 all; -1 = unknown
   uint32_t    trackGen = 0;           // bumps on any title/artist/album change
   uint32_t    lastTrackFieldMs = 0;   // when the last of those arrived
   uint32_t    lastSeenMs = 0;         // last time the link was up
@@ -62,7 +64,7 @@ static const NimBLEUUID ATTR  ("C6B2F38C-23AB-46D8-A6AB-A3A870BBD5D7");   // ent
 
 enum : uint8_t { ENT_PLAYER = 0, ENT_QUEUE = 1, ENT_TRACK = 2 };
 enum : uint8_t { PL_NAME = 0, PL_PLAYBACK_INFO = 1 };
-enum : uint8_t { Q_INDEX = 0, Q_COUNT = 1 };
+enum : uint8_t { Q_INDEX = 0, Q_COUNT = 1, Q_SHUFFLE = 2, Q_REPEAT = 3 };
 enum : uint8_t { TR_ARTIST = 0, TR_ALBUM = 1, TR_TITLE = 2, TR_DURATION = 3 };
 
 struct Update { uint8_t ent, attr, flags; std::string value; uint32_t rxMs; };
@@ -161,7 +163,7 @@ static bool subscribe() {
   if (!u->subscribe(true, onUpdate, true)) return false;
   chUpd = u;
   const uint8_t p[] = { ENT_PLAYER, PL_NAME, PL_PLAYBACK_INFO };
-  const uint8_t q[] = { ENT_QUEUE, Q_INDEX, Q_COUNT };
+  const uint8_t q[] = { ENT_QUEUE, Q_INDEX, Q_COUNT, Q_SHUFFLE, Q_REPEAT };
   const uint8_t t[] = { ENT_TRACK, TR_ARTIST, TR_ALBUM, TR_TITLE, TR_DURATION };
   u->writeValue(p, sizeof p, true);    // may be refused (0xA0) with no player: not fatal
   u->writeValue(q, sizeof q, true);
@@ -232,6 +234,8 @@ static void apply(Update* u) {
     case ENT_QUEUE:
       if (u->attr == Q_INDEX) ams.queueIndex = v.empty() ? -1 : atoi(v.c_str());
       if (u->attr == Q_COUNT) ams.queueCount = v.empty() ? 0 : atoi(v.c_str());
+      if (u->attr == Q_SHUFFLE) ams.shuffleMode = v.empty() ? -1 : atoi(v.c_str());
+      if (u->attr == Q_REPEAT)  ams.repeatMode  = v.empty() ? -1 : atoi(v.c_str());
       break;
     case ENT_TRACK:
       if (u->attr == TR_TITLE)    track(ams.title);
@@ -316,6 +320,11 @@ static void ams_poll() {
   Update* u;
   while (xQueueReceive(queue, &u, 0) == pdTRUE) { apply(u); delete u; }
 
+  // Shuffle/repeat: iOS reports them once at registration and never updates them, and both
+  // the registration value and a direct Entity Attribute read stay "0" with shuffle ON and
+  // repeat ONE set in the Music app (MEASURED 2026-12-27). So no polling; the mapping in the
+  // sketch shows the icons only if a future iOS reports real values.
+
   // Fallback: a track with an artist but no title, 3 s after the last field -> ask for the
   // title and album directly (Entity Attribute read), at most every 5 s.
   static uint32_t lastAsk = 0;
@@ -337,7 +346,7 @@ static bool ams_reregister() {
   using namespace ams_impl;
   if (!chUpd) return false;
   const uint8_t p[] = { ENT_PLAYER, PL_NAME, PL_PLAYBACK_INFO };
-  const uint8_t q[] = { ENT_QUEUE, Q_INDEX, Q_COUNT };
+  const uint8_t q[] = { ENT_QUEUE, Q_INDEX, Q_COUNT, Q_SHUFFLE, Q_REPEAT };
   const uint8_t t[] = { ENT_TRACK, TR_ARTIST, TR_ALBUM, TR_TITLE, TR_DURATION };
   bool ok = chUpd->writeValue(p, sizeof p, true);
   ok = chUpd->writeValue(q, sizeof q, true) && ok;
@@ -360,7 +369,7 @@ static bool ams_pairing_open() { return ams_impl::pairWindowOpen(); }
 static void ams_inject(const std::string& title, const std::string& album, const std::string& artist) {
   ams.title = title; ams.album = album; ams.artist = artist;
   ams.duration = 200; ams.playState = 1; ams.rate = 1; ams.elapsedAt = 0;
-  ams.elapsedStampMs = millis(); ams.queueIndex = -1; ams.queueCount = 0;
+  ams.elapsedStampMs = millis(); ams.queueIndex = -1; ams.queueCount = 0; ams.shuffleMode = -1; ams.repeatMode = -1;
   ams.trackGen++; ams.lastTrackFieldMs = millis(); ams.lastSeenMs = millis();
   ams.injected = true;
 }

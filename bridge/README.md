@@ -186,6 +186,13 @@ it has no glyph for any of them, and it draws **one dot per UTF-16 code unit**:
 
 So the stripping rule in `duet_tx.h` stays as it is, music notes included.
 
+**Shuffle / repeat icons (2026-12-27).** The bridge subscribes to the phone's AMS shuffle and
+repeat modes and maps them to status byte 17 (`0x10` shuffle, `0x01` repeat one; repeat all has
+no icon on the iMID). MEASURED on this iPhone: iOS reports both as `0` at registration and never
+sends an update, and a direct read also returns `0`, with shuffle ON and repeat ONE set in the
+Music app. So the icons stay off in practice. Also seen: with shuffle on, the phone stops sending
+the queue position and count, so the counter falls back to "1 of 1".
+
 Flashed 2026-12-27 and used over USB serial for the artwork experiment below. The Bluetooth
 side of the console has still not been run.
 

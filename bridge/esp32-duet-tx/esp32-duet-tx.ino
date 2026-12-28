@@ -146,7 +146,21 @@ static void sendTrack() {
   tx_tracks++;
 }
 
+// The phone's shuffle/repeat (AMS) -> the iMID's play-mode icons (status byte 17). Repeat ALL
+// has no icon (byte-17 sweep 2026-12-27), so it shows nothing, like repeat off. NOTE: iOS
+// reports both as 0 whatever the Music app is set to (measured), so in practice no icon shows.
+static void updatePlaymode() {
+  uint8_t m = 0;
+  if (ams.shuffleMode == 1 || ams.shuffleMode == 2) m |= 0x10;
+  if (ams.repeatMode == 1) m |= 0x01;
+  if (m != duet_ipod_playmode)
+    Console.printf("%8lu [duet] play mode: shuffle %d repeat %d -> byte 17 = %02x\n", millis(),
+                   ams.shuffleMode, ams.repeatMode, m);
+  duet_ipod_playmode = m;
+}
+
 static void runSequence() {
+  updatePlaymode();
   if (seqStep < 0 || (int32_t)(millis() - seqDue) < 0) return;
   unsigned pause = duet_ipod_track_step(seqStep, seqTitle.c_str(), seqAlbum.c_str(),
                                         seqArtist.c_str(), seqTrack, seqTotal);
@@ -156,6 +170,7 @@ static void runSequence() {
 }
 
 static void sendStatus() {
+  updatePlaymode();
   unsigned track, total;
   counter(track, total);
   if (!total) { track = 1; total = 1; }
@@ -184,11 +199,12 @@ static void printState() {
   unsigned track, total;
   counter(track, total);
   Console.printf("phone %s, app \"%s\", state %d, %s / %s / %s, %.0f of %.0f s, queue %d/%d, "
-                "showing %d, tracks sent %lu, iMID acks %lu, iMID frames %lu, AMS notifications %lu\n",
+                "showing %d, tracks sent %lu, iMID acks %lu, iMID frames %lu, AMS notifications %lu, "
+                "shuffle %d repeat %d\n",
                 ams.connected ? "connected" : "absent", ams.app.c_str(), ams.playState,
                 ams.title.c_str(), ams.album.c_str(), ams.artist.c_str(), ams.elapsedNow(),
                 ams.duration, ams.queueIndex, ams.queueCount, showing, tx_tracks, acks, rx_frames,
-                (unsigned long)ams_notify_count());
+                (unsigned long)ams_notify_count(), ams.shuffleMode, ams.repeatMode);
 }
 
 static const char* HELP =

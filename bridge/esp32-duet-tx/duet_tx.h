@@ -162,6 +162,10 @@ static void duet_send_ipod_field(uint8_t field, const uint16_t *utf16be, size_t 
  * default, so the frames are unchanged unless someone asks. */
 static uint8_t duet_status_force_on[32], duet_status_force_val[32];
 
+/* Byte 17 of the iPod status frame = the play-mode icons (bench sweep 2026-12-25):
+ * 0x01 repeat one, 0x10 shuffle, 0x20 shuffle albums. The bridge sets it from the phone. */
+static uint8_t duet_ipod_playmode = 0;
+
 static void duet_send_ipod_status(unsigned elapsed_s, unsigned track, unsigned total,
                                   int show_count, unsigned percent, int boundary) {
     static const uint8_t tmpl[32] = {
@@ -177,6 +181,7 @@ static void duet_send_ipod_status(unsigned elapsed_s, unsigned track, unsigned t
     if (percent > 99u) percent = 99u;
     p[31] = (uint8_t)(((percent / 10u) << 4) | (percent % 10u));
     p[30] = (uint8_t)(show_count ? (p[30] | 0x40) : (p[30] & (uint8_t)~0x40));
+    p[17] = duet_ipod_playmode;
     if (boundary) { p[22] = 0x00; p[23] = 0x0f; }
     for (unsigned i = 2; i < sizeof p; i++)
         if (duet_status_force_on[i]) p[i] = duet_status_force_val[i];
