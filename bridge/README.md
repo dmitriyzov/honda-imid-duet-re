@@ -174,7 +174,8 @@ iPhone's AMS link. The log and the commands are the same as on USB serial:
 `p` state · `t Title|Album|Artist` fake track · `r` re-register AMS · `o` open pairing ·
 `f` forget all bonds · `x N HH` force byte N of the iPod status frame to hex HH on every
 status frame (`x N -` releases it, `x -` releases all; a bench-experiment hook, off by default) ·
-`s` toggle symbol stripping (bench hook; on by default, and after every reboot) · `h` help.
+`s` toggle symbol stripping (bench hook; on by default, and after every reboot) · `c H:MM a|p`
+send one time frame alone (bench) · `h` help.
 
 **What the iMID draws for symbols (MEASURED on the bench, 2026-12-27, stripping off with `s`):**
 it has no glyph for any of them, and it draws **one dot per UTF-16 code unit**:
@@ -360,9 +361,16 @@ fault and is not. `pkill -f duet_send.py` first if unsure.
 **Chosen 2026-12-17: the iPhone's time, over the same Bluetooth link.** The phone offers the
 standard Current Time Service; on the owner's iPhone it returned correct local time (to the
 second) with the time zone, and notifies changes (MEASURED). `ams.h` reads it on every connect;
-the bridge sends it as the clock tick in each idle group, and in one idle group right after the
-phone connects, before the first track (the iMID only takes the time inside the idle group and
-keeps time itself in between). No extra hardware. Not yet seen on the iMID itself.
+the bridge sends it as the clock tick in each idle group, in one idle group right after the
+phone connects (before the first track), and **during playback as the time frame alone, at
+every change of the phone's minute**, as the stock radio does. No extra hardware.
+
+MEASURED on the bench 2026-12-27: the iMID **does** take the time frame on its own while a track
+is showing. A deliberate `7:11 AM` (console `c 7:11 a`) changed the clock with the title and album
+staying on screen, and the next minute-change frame put it back to 8:47 exactly when the phone's
+minute rolled over. Before this fix the bridge set the clock only once per connection, and the
+iMID ran about a minute behind the phone. The earlier note here, "the iMID only takes the time
+inside the idle group", was an untested assumption and was wrong.
 The head unit's B_CAN clock (`0x16F97D54`, decoder in honda-sasanqua-re
 `tools/can/hu_time_16f97d54.py`) stays a fallback; it would need a CAN transceiver, and the one
 capture carried the HU's unset boot default (2013-01-01).

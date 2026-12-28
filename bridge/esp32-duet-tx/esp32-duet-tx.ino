@@ -210,7 +210,7 @@ static void printState() {
 static const char* HELP =
   "commands: p state | t Title|Album|Artist fake track | r re-register AMS | "
   "o open pairing 3 min | f forget all bonds | x N HH force status byte N | x N - release | "
-  "x - release all | s toggle symbol stripping (bench) | h help";
+  "x - release all | s toggle symbol stripping (bench) | c H:MM a|p send one time frame | h help";
 
 // 'x' = bench experiment: force iPod-status byte N (2..31) to hex value HH on every status frame.
 static void forceByte(String s) {
@@ -244,6 +244,13 @@ static void command(String line) {
   else if (line == "o") { ams_open_pairing(180000); Console.println("pairing open for 3 min"); }
   else if (line == "r") Console.printf("re-register: %s\n", ams_reregister() ? "ok" : "failed");
   else if (line == "x" || line.startsWith("x ")) forceByte(line.substring(1));
+  else if (line.startsWith("c ")) {           // bench: one standalone time frame, e.g. "c 7:11 a"
+    int h = 0, m = 0; char ap = 'a';
+    if (sscanf(line.c_str() + 2, "%d:%d %c", &h, &m, &ap) >= 2 && h >= 1 && h <= 12 && m >= 0 && m < 60) {
+      duet_send_time((uint8_t)h, (uint8_t)m, ap == 'p' || ap == 'P');
+      Console.printf("sent time %d:%02d %s alone\n", h, m, (ap == 'p' || ap == 'P') ? "PM" : "AM");
+    } else Console.println("usage: c H:MM [a|p]");
+  }
   else if (line == "s") {
     duet_keep_symbols = !duet_keep_symbols;
     Console.printf("symbol stripping %s\n", duet_keep_symbols ? "OFF (bench: everything sent, emoji as surrogate pairs)" : "ON");
@@ -294,6 +301,26 @@ void loop() {
   if (!showing && seqStep < 0 && ams.timeValid && clockGen != ams.timeGen) {
     clockGen = ams.timeGen;
     idleGroup();
+  }
+
+  // While a track shows: the time frame ALONE (no keep-alives, which would flip the screen to
+  // the clock) the moment the phone's minute changes -- what the stock radio does in the iPod
+  // captures (e.g. 12:03 -> 12:04 at t=29.1 in "iMid, stock HU, USB music.csv"). Sending it at
+  // the rollover also keeps the iMID's minute in step with the phone's seconds.
+  static int lastMinute = -1;
+  if (showing && seqStep < 0) {
+    unsigned hh, mm; bool pm;
+    if (ams.timeNow(hh, mm, pm)) {
+      int key = (int)(hh * 60 + mm + (pm ? 720 : 0));
+      if (key != lastMinute) {
+        if (lastMinute >= 0) {
+          duet_send_time((uint8_t)hh, (uint8_t)mm, pm);
+          Console.printf("%8lu [duet] clock %u:%02u %s (minute change, during playback)\n",
+                         millis(), hh, mm, pm ? "PM" : "AM");
+        }
+        lastMinute = key;
+      }
+    }
   }
 
   // A track change, once the fields have settled.

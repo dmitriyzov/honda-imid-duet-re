@@ -572,7 +572,8 @@ HDCC does it — see below. The `0b 50 12 0a` clock-set frame is the *HU's menu 
 the mechanism.
 
 Sent in every beacon group, *and* standalone the moment the time changes. A bridge that wants
-the iMID clock right should send it once a minute regardless of what else it is doing.
+the iMID clock right should send it once a minute regardless of what else it is doing. **Confirmed 2026-12-27 (bench):** a standalone `op 0x3a` sent while an iPod track is showing
+sets the clock without disturbing the now-playing screen.
 
 ## When the link wakes — `connecting HDCC.csv`
 
