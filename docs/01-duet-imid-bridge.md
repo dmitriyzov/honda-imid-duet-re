@@ -164,6 +164,34 @@ Tile still appears → artwork is local and the hunt is over. A comparator front
 
 Out of scope for the DUET bridge either way: whatever the path is, it is not DUET.
 
+### Bench test 2026-12-27: real iPhone on the iMID's USB, bridge on DUET, no head unit
+
+MEASURED (owner, by eye; bridge log in the non-repo analysis folder):
+- **The iMID drives the phone with no head unit present.** The phone charges, its audio route
+  becomes "Dock Connector" (the speaker goes silent), playback pauses on connect, and the iMID
+  holds the phone's play modes: shuffle snaps back to off and repeat back to "all" within about
+  0.5 s of any change made on the phone.
+- **No artwork, in any of these variants**, each held for 20 s and across a skip to a track whose
+  art had not been shown:
+  - the bridge's normal frames;
+  - status byte 30 forced to `00`, the stock radio's value in the artwork captures. The
+    "n of m" counter did not change either, so with a device attached the iMID ignored the
+    byte-30 `0x40` bit the empty-port sweep had read;
+  - with byte 17 = `10` added (the stock frames' shuffle byte; the icon appeared and
+    disappeared on command);
+  - byte 28 = `81`, the stock skip marker, held for 10 s.
+- Control (the forced bytes do arrive): byte 7 = `00` blanked the screen to the iPod icon, as
+  documented.
+
+Reading (INFERRED):
+- The iMID's own iPod player runs independently of DUET. DUET only draws the screen.
+- None of the DUET differences from the stock frames turns artwork on. The remaining candidate
+  is the head unit's GA-Net traffic (on the car the Sasanqua HU enumerates `0x132` and sends it
+  class `40` page `0x22`, see [../reference/ga-net.md](../reference/ga-net.md)), or something
+  not yet seen.
+- Next: the same test in the car, with the iPhone on the iMID's USB port and a GA-Net capture
+  of `A11`/`A27` `GA BUS`.
+
 ## iPod text IS driven over DUET by the HU — **Verified 2026-11-19**
 
 PITFALL: it is tempting to treat iPod and USB as "iMID-owned" sources whose text the iMID

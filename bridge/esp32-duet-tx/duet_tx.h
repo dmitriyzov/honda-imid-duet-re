@@ -157,6 +157,11 @@ static void duet_send_ipod_field(uint8_t field, const uint16_t *utf16be, size_t 
  *              the start must pass 1. See the display policy in bridge/README.md.
  *   boundary   set for the frames around a track change
  */
+/* Bench experiment hook: force a byte of the iPod status frame to a fixed value after it is
+ * built (index 2..31; byte 0/1 are length/op). Set by the bridge's 'x' console command. Off by
+ * default, so the frames are unchanged unless someone asks. */
+static uint8_t duet_status_force_on[32], duet_status_force_val[32];
+
 static void duet_send_ipod_status(unsigned elapsed_s, unsigned track, unsigned total,
                                   int show_count, unsigned percent, int boundary) {
     static const uint8_t tmpl[32] = {
@@ -173,6 +178,8 @@ static void duet_send_ipod_status(unsigned elapsed_s, unsigned track, unsigned t
     p[31] = (uint8_t)(((percent / 10u) << 4) | (percent % 10u));
     p[30] = (uint8_t)(show_count ? (p[30] | 0x40) : (p[30] & (uint8_t)~0x40));
     if (boundary) { p[22] = 0x00; p[23] = 0x0f; }
+    for (unsigned i = 2; i < sizeof p; i++)
+        if (duet_status_force_on[i]) p[i] = duet_status_force_val[i];
     duet_put(f, duet_wrap(p, sizeof p, f));
 }
 

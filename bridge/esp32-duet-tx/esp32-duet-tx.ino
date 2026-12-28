@@ -193,7 +193,30 @@ static void printState() {
 
 static const char* HELP =
   "commands: p state | t Title|Album|Artist fake track | r re-register AMS | "
-  "o open pairing 3 min | f forget all bonds | h help";
+  "o open pairing 3 min | f forget all bonds | x N HH force status byte N | x N - release | "
+  "x - release all | h help";
+
+// 'x' = bench experiment: force iPod-status byte N (2..31) to hex value HH on every status frame.
+static void forceByte(String s) {
+  s.trim();
+  if (s == "-") {
+    memset(duet_status_force_on, 0, sizeof duet_status_force_on);
+    Console.println("status bytes: all released");
+    return;
+  }
+  int sp = s.indexOf(' ');
+  int n = (sp < 0 ? s : s.substring(0, sp)).toInt();
+  String v = sp < 0 ? "" : s.substring(sp + 1);
+  v.trim();
+  if (n < 2 || n > 31 || v.isEmpty()) { Console.println("usage: x N HH | x N - | x -"); return; }
+  if (v == "-") duet_status_force_on[n] = 0;
+  else { duet_status_force_val[n] = (uint8_t)strtoul(v.c_str(), nullptr, 16); duet_status_force_on[n] = 1; }
+  Console.print("status bytes forced:");
+  for (int i = 2; i < 32; i++)
+    if (duet_status_force_on[i]) Console.printf(" [%d]=%02x", i, duet_status_force_val[i]);
+  Console.println();
+  if (showing) sendStatus();
+}
 
 static void command(String line) {
   line.trim();
@@ -204,6 +227,7 @@ static void command(String line) {
   else if (line == "f") { ams_forget_bonds(); Console.println("bonds deleted; pairing open 3 min"); }
   else if (line == "o") { ams_open_pairing(180000); Console.println("pairing open for 3 min"); }
   else if (line == "r") Console.printf("re-register: %s\n", ams_reregister() ? "ok" : "failed");
+  else if (line == "x" || line.startsWith("x ")) forceByte(line.substring(1));
   else if (line.startsWith("t ")) {
     String s = line.substring(2);
     int a = s.indexOf('|'), b = a < 0 ? -1 : s.indexOf('|', a + 1);

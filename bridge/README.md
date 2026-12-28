@@ -172,7 +172,12 @@ Two faults found on the way:
 `console.h` adds a standard Nordic UART Service to the bridge's Bluetooth server, beside the
 iPhone's AMS link. The log and the commands are the same as on USB serial:
 `p` state · `t Title|Album|Artist` fake track · `r` re-register AMS · `o` open pairing ·
-`f` forget all bonds · `h` help.
+`f` forget all bonds · `x N HH` force byte N of the iPod status frame to hex HH on every
+status frame (`x N -` releases it, `x -` releases all; a bench-experiment hook, off by default) ·
+`h` help.
+
+Flashed 2026-12-27 and used over USB serial for the artwork experiment below. The Bluetooth
+side of the console has still not been run.
 
 - **From the iPhone:** the free *Bluefruit Connect* app (Adafruit) → CRV-iMID → UART, or
   *nRF Connect*. The phone is already bonded.
